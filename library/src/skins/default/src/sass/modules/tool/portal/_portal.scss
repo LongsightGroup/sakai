@@ -57,7 +57,7 @@
 .portal-header {
   height: var(--portal-header-height);
   grid-area: header;
-  background-color: var(--top-header-background);
+  background-color: var(--sakai-brand);
   border-bottom: 3px solid var(--sakai-border-color);
 }
 
@@ -231,7 +231,7 @@
 }
 
 .breadcrumb-item + .breadcrumb-item::before {
-  color: var(--sakak-breadcrumb-color);
+  color: var(--sakai-breadcrumb-color);
 }
 
 .search-result-link {
@@ -279,6 +279,7 @@
   color: #fff;
 }
 #xlogin-logo {
+  background-color: var(--sakai-brand);
   height: calc(var(--portal-header-height) * 2);
   display: flex;
   align-items: center;
@@ -292,12 +293,18 @@
   margin-right: 1rem;
   margin-left: 1rem;
 }
+.portal-header-logo {
+  background-color: var(--sakai-brand);
+  a.btn {
+    padding: 0 !important;
+  }
+}
 @include media-breakpoint-up(md) {
   .portal-header {
     .portal-header-logo {
       width: fit-content;
       min-width: fit-content;
-      background: var(--top-header-background-logo);
+      background: var(--sakai-brand);
       border-right: solid 1px var(--top-header-border-color);
     }
   }
