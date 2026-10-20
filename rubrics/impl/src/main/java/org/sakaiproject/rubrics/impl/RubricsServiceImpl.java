@@ -789,7 +789,7 @@ public class RubricsServiceImpl implements RubricsService, EntityProducer, Entit
 
     public EvaluationTransferBean saveEvaluation(EvaluationTransferBean evaluationBean, String siteId) {
 
-        if (!isEvaluator(siteId)) {
+        if (StringUtils.isBlank(sessionManager.getCurrentSessionUserId()) || !isEvaluator(siteId)) {
             throw new SecurityException("You must be an evaluator to evaluate rubrics");
         }
 
@@ -1602,6 +1602,10 @@ public class RubricsServiceImpl implements RubricsService, EntityProducer, Entit
     private boolean canViewEvaluation(Evaluation eval, String siteId) {
 
         String currentUserId = sessionManager.getCurrentSessionUserId();
+
+        if (StringUtils.isBlank(currentUserId)) {
+            return false;
+        }
 
         if (isEvaluator(siteId)) {
             return true;
