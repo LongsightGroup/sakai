@@ -246,7 +246,12 @@ public class DashboardControllerTests {
         DashboardRestBean bean = dashboardController.getUserDashboard("admin-user");
 
         assertEquals(List.of("courses", "announcements", "calendar", "grades", "forums"), bean.getWidgetLayout());
-        assertEquals("courses", bean.getWidgetLayout().get(0));
+        List<String> configuredWidgets = List.of("courses", "calendar", "grades", "forums");
+        when(serverConfigurationService.getStringList("dashboard.home.widgets", null)).thenReturn(configuredWidgets);
+        dashboardController.init();
+
+        bean = dashboardController.getUserDashboard("admin-user");
+        assertEquals(configuredWidgets, bean.getWidgetLayout());
     }
 
     @Test
