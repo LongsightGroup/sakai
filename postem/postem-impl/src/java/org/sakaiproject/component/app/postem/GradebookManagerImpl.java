@@ -23,8 +23,10 @@ package org.sakaiproject.component.app.postem;
 
 import java.io.Serializable;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
@@ -212,6 +214,46 @@ public class GradebookManagerImpl extends HibernateDaoSupport implements Gradebo
         }
     }
 
+    @Override
+    public boolean replaceGradebook(Gradebook upload) {
+        Gradebook existing = getGradebookByIdWithHeadingsAndStudents(upload.getId(), upload.getContext());
+        if (existing == null) {
+            return false;
+        }
+
+        existing.setTitle(upload.getTitle());
+        existing.setReleased(upload.getReleased());
+        existing.setFileReference(upload.getFileReference());
+        existing.setLastUpdater(upload.getLastUpdater());
+        existing.setLastUpdated(upload.getLastUpdated());
+        existing.getHeadings().clear();
+        existing.getHeadings().addAll(upload.getHeadings());
+
+        Map<String, StudentGrades> previousRows = new HashMap<>();
+        for (Object row : existing.getStudents()) {
+            StudentGrades student = (StudentGrades) row;
+            previousRows.put(student.getUsername(), student);
+        }
+
+        for (Object row : upload.getStudents()) {
+            StudentGrades uploadedStudent = (StudentGrades) row;
+            StudentGrades student = previousRows.remove(uploadedStudent.getUsername());
+            if (student == null) {
+                createStudentGradesInGradebook(uploadedStudent.getUsername(), uploadedStudent.getGrades(), existing);
+            } else {
+                student.getGrades().clear();
+                student.getGrades().addAll(uploadedStudent.getGrades());
+                student.setLastChecked(null);
+            }
+        }
+
+        for (StudentGrades student : previousRows.values()) {
+            existing.getStudents().remove(student);
+            getHibernateTemplate().delete(student);
+        }
+        return true;
+    }
+
     public void updateGrades(Gradebook gradebook, List headings, SortedSet students) {
         gradebook.setHeadings(headings);
         gradebook.setStudents(students);
@@ -252,13 +294,17 @@ public class GradebookManagerImpl extends HibernateDaoSupport implements Gradebo
         }
     }
 
-    public Gradebook getGradebookByIdWithHeadingsAndStudents(final Long gradebookId) {
+    public Gradebook getGradebookByIdWithHeadingsAndStudents(final Long gradebookId, final String context) {
         if (gradebookId == null) {
             throw new IllegalArgumentException("Null gradebookId passed to getGradebookByIdWithStudents");
         }
         HibernateCallback hcb = session -> {
-            Criteria crit = session.createCriteria(GradebookImpl.class).add(Expression.eq(ID, gradebookId));
+            Criteria crit = session.createCriteria(GradebookImpl.class).add(Expression.eq(ID, gradebookId))
+                    .add(Expression.eq(CONTEXT, context));
             Gradebook gradebook = (Gradebook)crit.uniqueResult();
+            if (gradebook == null || !context.equals(gradebook.getContext())) {
+                return null;
+            }
             getHibernateTemplate().initialize(gradebook.getHeadings());
             getHibernateTemplate().initialize(gradebook.getStudents());
             return gradebook;
@@ -266,13 +312,17 @@ public class GradebookManagerImpl extends HibernateDaoSupport implements Gradebo
         return (Gradebook) getHibernateTemplate().execute(hcb);
     }
 
-    public Gradebook getGradebookByIdWithHeadings(final Long gradebookId) {
+    public Gradebook getGradebookByIdWithHeadings(final Long gradebookId, final String context) {
         if (gradebookId == null) {
             throw new IllegalArgumentException("Null gradebookId passed to getGradebookByIdWithHeadings");
         }
         HibernateCallback hcb = session -> {
-            Criteria crit = session.createCriteria(GradebookImpl.class).add(Expression.eq(ID, gradebookId));
+            Criteria crit = session.createCriteria(GradebookImpl.class).add(Expression.eq(ID, gradebookId))
+                    .add(Expression.eq(CONTEXT, context));
             Gradebook gradebook = (Gradebook)crit.uniqueResult();
+            if (gradebook == null || !context.equals(gradebook.getContext())) {
+                return null;
+            }
             getHibernateTemplate().initialize(gradebook.getHeadings());
             return gradebook;
         };
