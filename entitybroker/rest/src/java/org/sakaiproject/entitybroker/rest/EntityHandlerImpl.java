@@ -73,7 +73,6 @@ import org.sakaiproject.entitybroker.exception.EntityException;
 import org.sakaiproject.entitybroker.exception.EntityNotFoundException;
 import org.sakaiproject.entitybroker.exception.FormatUnsupportedException;
 import org.sakaiproject.entitybroker.providers.EntityRequestHandler;
-import org.sakaiproject.entitybroker.providers.UserEntityProvider;
 import org.sakaiproject.entitybroker.util.ClassLoaderReporter;
 import org.sakaiproject.entitybroker.util.EntityDataUtils;
 import org.sakaiproject.entitybroker.util.EntityResponse;
@@ -330,7 +329,7 @@ public class EntityHandlerImpl implements EntityRequestHandler {
                     }
                     if (customAction == null) {
                         // The user provider resolves existence and authorization together.
-                        if (!UserEntityProvider.PREFIX.equals(prefix) && !entityBrokerManager.entityExists(view.getEntityReference())) {
+                        if (!"user".equals(prefix) && !entityBrokerManager.entityExists(view.getEntityReference())) {
                             // FAILURE invalid entity reference (entity does not exist)
                             throw new EntityException( "Attempted to access an entity URL path (" + path + ") for an entity ("
                                     + view.getEntityReference() + ") that does not exist", 
