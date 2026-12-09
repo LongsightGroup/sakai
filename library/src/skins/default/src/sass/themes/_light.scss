@@ -216,7 +216,7 @@
     --top-header-background: var(--sakai-background-color-1);
     --top-header-background-logo: var(--top-header-background);
     --top-header-border-color: transparent;
-    --top-header-text-color: var(--sakai-text-color-1);
+    --top-header-text-color: #fff;
     --top-header-profile-border-color-top: var(--sakai-secondary-color-1);
     --top-header-profile-border-color-right: var(--sakai-secondary-color-1);
     --top-header-profile-border-color-bottom: var(--sakai-tertiary-color-1);
@@ -621,11 +621,11 @@
     --progress-bar-bg: var(--sakai-color-blue--lighter-6);
     --progress-bar-empty-bg: transparent;
 
-    --sakai-modal-header-bg: var(--nps-modal-bg-color);
+    --sakai-modal-header-bg: var(--nps-modal-bg-color, var(--sakai-brand));
     --sakai-modal-header-color: #fff;
     --sakai-modal-close-btn-bg: #fff;
     --sakai-modal-content-bg: var(--sakai-background-color-2);
-    --sakai-offcanvas-header-bg: var(--nps-modal-bg-color);
+    --sakai-offcanvas-header-bg: var(--nps-modal-bg-color, var(--sakai-brand));
     --sakai-offcanvas-header-color: #fff;
     --sakai-offcanvas-close-btn-bg: #000;
 
@@ -635,7 +635,7 @@
     --sakai-current-site: transparent;
     --sakai-current-site-color: var(--sakai-text-color-2);
     --sakai-curent-site-border-color: var(--sakai-brand);
-    --sakai-selected-page-bg-color: var(--nps-modal-bg-color);
+    --sakai-selected-page-bg-color: var(--nps-modal-bg-color, var(--sakai-brand));
     --sakai-selected-page-color: var(--sakai-text-color-inverted);
 
     --sticky-foooter-color: var(--sakai-brand--lighter-6);
