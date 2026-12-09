@@ -57,7 +57,7 @@
 .portal-header {
   height: var(--portal-header-height);
   grid-area: header;
-  background-color: var(--top-header-background);
+  background-color: var(--sakai-brand);
   border-bottom: 3px solid var(--sakai-border-color);
 }
 
@@ -100,6 +100,11 @@
   &:hover {
     text-decoration: underline;
   }
+}
+
+.portal-header .portal-header-breadcrumb-separator,
+.portal-header .portal-header-breadcrumb-item > a {
+  color: var(--top-header-text-color) !important;
 }
 
 .portal-header-breadcrumb-separator {
@@ -231,7 +236,7 @@
 }
 
 .breadcrumb-item + .breadcrumb-item::before {
-  color: var(--sakak-breadcrumb-color);
+  color: var(--sakai-breadcrumb-color);
 }
 
 .search-result-link {
@@ -279,6 +284,7 @@
   color: #fff;
 }
 #xlogin-logo {
+  background-color: var(--sakai-brand);
   height: calc(var(--portal-header-height) * 2);
   display: flex;
   align-items: center;
@@ -292,12 +298,27 @@
   margin-right: 1rem;
   margin-left: 1rem;
 }
+.portal-header-logo {
+  background-color: var(--sakai-brand);
+  a.btn {
+    padding: 0 !important;
+  }
+}
+#loginLinksImage a.btn {
+  background-color: var(--sakai-selected-page-bg-color);
+  border-color: var(--sakai-selected-page-bg-color);
+  color: var(--sakai-selected-page-color);
+  &:focus, &:hover {
+    text-decoration: none;
+    border-color: var(--tool-tab-active-highlight-color);
+  }
+}
 @include media-breakpoint-up(md) {
   .portal-header {
     .portal-header-logo {
       width: fit-content;
       min-width: fit-content;
-      background: var(--top-header-background-logo);
+      background: var(--sakai-brand);
       border-right: solid 1px var(--top-header-border-color);
     }
   }
@@ -756,4 +777,12 @@
 .toast-body {
   color: var(--sakai-text-color-1);
   background-color: var(--sakai-background-color-2);
+}
+
+a[title="My Official Course Enrollments"] {
+  display: none !important;
+}
+
+.img_site_toolmenu {
+  display: none !important;
 }
