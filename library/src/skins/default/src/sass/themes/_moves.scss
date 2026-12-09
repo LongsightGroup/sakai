@@ -1,0 +1,13 @@
+/* Light Theme */
+
+:root{
+    // Primary Color
+    @include defineColorHSL(--sakai-brand, 211, 65%, 22%);
+    // Top tip of tool tabs
+    @include defineColorHSL(--sakai-active-color-3, 333, 49%, 39%);
+    @include defineColorHSL(--nps-modal-bg-color, 333, 49%, 39%);
+}
+
+#linkNav ul li.Mrphs-sitesNav__menuitem.is-selected, #linkNav #selectQuickLink li.Mrphs-sitesNav__menuitem.is-selected {
+    border: 1px solid #fff;
+}
