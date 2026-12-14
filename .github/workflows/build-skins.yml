@@ -1,0 +1,84 @@
+name: Build All Client Skins
+
+on:
+  push:
+    branches:
+      - sakai27-mega-client-skins
+    paths:
+      - 'library/src/skins/**'
+      - 'library/pom.xml'
+      - '.github/workflows/build-skins.yml'
+  workflow_dispatch:
+    inputs:
+      skin:
+        description: 'Optional single skin name (leave blank to build all skins)'
+        required: false
+        default: ''
+
+jobs:
+  build-skins:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: library/src/skins/default/package-lock.json
+
+      - name: Install skin dependencies
+        working-directory: library/src/skins/default
+        run: npm ci --no-fund
+
+      - name: Build all discovered client skins
+        working-directory: library/src/skins/default
+        env:
+          TARGET_SKIN: ${{ inputs.skin }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$GITHUB_WORKSPACE/dist/skins"
+          mkdir -p "$OUT_DIR"
+
+          build_one() {
+            local name="$1"
+            local custom_file="$2"
+            echo "=== Building skin: $name ==="
+            cp "$custom_file" src/sass/_customization-main.scss
+            npm run build
+            local dest="$OUT_DIR/$name"
+            mkdir -p "$dest/images" "$dest/fonts"
+            cp -R target/. "$dest/"
+            cp -R images/. "$dest/images/"
+            cp -R src/sass/font-awesome/fonts/. "$dest/fonts/"
+            cp -R node_modules/bootstrap-icons/font/fonts/. "$dest/fonts/"
+          }
+
+          if [ -n "$TARGET_SKIN" ]; then
+            if [ "$TARGET_SKIN" = "default-skin" ]; then
+              build_one "default-skin" "src/sass/examples/_empty.scss"
+            else
+              build_one "$TARGET_SKIN" "src/sass/themes/_${TARGET_SKIN}.scss"
+            fi
+          else
+            build_one "default-skin" "src/sass/examples/_empty.scss"
+            for theme in src/sass/themes/_*.scss; do
+              base=$(basename "$theme" .scss)
+              name="${base#_}"
+              case "$name" in
+                base|light|dark) continue ;;
+              esac
+              build_one "$name" "$theme"
+            done
+          fi
+
+          : > src/sass/_customization-main.scss
+
+      - name: Upload built skins artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sakai27-client-skins
+          path: dist/skins
+          retention-days: 14
