@@ -67,9 +67,14 @@
   border-color: var(--top-header-text-color);
   color: var(--top-header-text-color);
 }
+#xlogin-logo.bg-primary {
+  background-color: var(--top-header-background) !important;
+}
 
 @include media-breakpoint-up(md) {
   .portal-header .portal-header-breadcrumb {
+      --portal-breadcrumb-effective-color: var(--portal-header-breadcrumb-color, var(--top-header-text-color, var(--sakai-text-color-2)));
+      --portal-manage-overview-effective-color: var(--portal-header-manage-overview-color, var(--portal-breadcrumb-effective-color));
       display: flex !important;
       margin: 0 1rem;
   }
@@ -83,6 +88,8 @@
       display: none !important;
   }
   .portal-main-content .portal-header-breadcrumb {
+      --portal-breadcrumb-effective-color: var(--portal-main-breadcrumb-color, var(--sakai-text-color-2));
+      --portal-manage-overview-effective-color: var(--portal-main-manage-overview-color, var(--portal-breadcrumb-effective-color));
       display: flex !important;
       margin-bottom: 1.5rem !important;
   }
@@ -96,7 +103,23 @@
 .portal-header-breadcrumb-separator,
 .portal-header-breadcrumb > a,
 .portal-header-breadcrumb-item > a {
-  color: var(--sakai-text-color-2) !important;
+  color: var(--portal-breadcrumb-effective-color, var(--sakai-text-color-2)) !important;
+}
+
+.portal-header-breadcrumb .manage-overview-link {
+  color: var(--portal-manage-overview-effective-color, var(--portal-breadcrumb-effective-color, var(--sakai-text-color-2))) !important;
+  text-decoration: none;
+  font-weight: 600;
+
+  &:hover,
+  &:focus {
+    color: var(--portal-manage-overview-effective-color, var(--portal-breadcrumb-effective-color, var(--sakai-text-color-2))) !important;
+    text-decoration: underline;
+  }
+
+  &:visited {
+    color: var(--portal-manage-overview-effective-color, var(--portal-breadcrumb-effective-color, var(--sakai-text-color-2))) !important;
+  }
 }
 
 .portal-header-breadcrumb-separator,
