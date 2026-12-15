@@ -44,6 +44,7 @@ import org.sakaiproject.entitybroker.entityprovider.search.Search;
 import org.sakaiproject.entitybroker.exception.EntityNotFoundException;
 import org.sakaiproject.entitybroker.providers.model.EntityUser;
 import org.sakaiproject.entitybroker.util.AbstractEntityProvider;
+import org.sakaiproject.user.api.CommonPasswords;
 import org.sakaiproject.user.api.User;
 import org.sakaiproject.user.api.UserAlreadyDefinedException;
 import org.sakaiproject.user.api.UserDirectoryService;
@@ -159,6 +160,7 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
 
             try {
 
+                CommonPasswords.requireAllowed(user.getPassword());
                 UserEdit edit = userDirectoryService.addUser(userId, user.getEid());
                 edit.setEmail(user.getEmail());
                 edit.setFirstName(user.getFirstName());
