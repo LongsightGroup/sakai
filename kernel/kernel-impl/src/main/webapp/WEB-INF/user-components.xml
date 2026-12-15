@@ -60,8 +60,14 @@
 
 		<lookup-method name="userDirectoryService" bean="org.sakaiproject.user.api.UserDirectoryService" />
 		<lookup-method name="authenticationCache" bean="org.sakaiproject.user.impl.AuthenticationCache" />
+		<lookup-method name="passwordLoginBackoff" bean="org.sakaiproject.user.impl.PasswordLoginBackoff" />
 
 	</bean>
+
+    <bean id="org.sakaiproject.user.impl.PasswordLoginBackoff"
+          class="org.sakaiproject.user.impl.PasswordLoginBackoff" init-method="init">
+        <property name="serverConfigurationService" ref="org.sakaiproject.component.api.ServerConfigurationService"/>
+    </bean>
 
 	<bean id="org.sakaiproject.user.api.PreferencesService"
 			class="org.sakaiproject.user.impl.DbPreferencesService"
