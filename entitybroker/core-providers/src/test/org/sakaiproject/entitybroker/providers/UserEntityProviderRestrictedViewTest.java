@@ -86,6 +86,18 @@ public class UserEntityProviderRestrictedViewTest {
     }
 
     @Test
+    public void rejectsCommonPasswordBeforeReservingAccount() throws Exception {
+        when(serverConfigurationService.getString("user.registrationTypes", "registered")).thenReturn("registered");
+        EntityUser registration = new EntityUser();
+        registration.setType("registered");
+        registration.setEid("registration");
+        registration.setPassword("password");
+
+        assertThrows(IllegalArgumentException.class, () -> provider.createEntity(new EntityReference("/user"), registration, Map.of()));
+        verify(userDirectoryService, never()).addUser(any(), any());
+    }
+
+    @Test
     public void testGetEntityInternal() throws Exception {
         EntityReference ref = new EntityReference("/user/1");
 
