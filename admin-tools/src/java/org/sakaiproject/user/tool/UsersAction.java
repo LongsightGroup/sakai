@@ -80,6 +80,7 @@ import org.sakaiproject.time.api.UserTimeService;
 import org.sakaiproject.tool.api.Session;
 import org.sakaiproject.tool.api.SessionManager;
 import org.sakaiproject.tool.api.ToolSession;
+import org.sakaiproject.user.api.CommonPasswords;
 import org.sakaiproject.user.api.Authentication;
 import org.sakaiproject.user.api.AuthenticationException;
 import org.sakaiproject.user.api.AuthenticationManager;
@@ -1347,16 +1348,20 @@ public class UsersAction extends PagedResourceActionII
 
 	/**
 	 * Check to see if password meets requirements set in password policy.
-	 * If current user is admin, ignores password policy.
+	 * Users with user.upd.any on /site/admin bypass only the optional strength policy.
 	 *
 	 * @author plukasew, bjones86 - SAK-23568
 	 *
 	 * @param pw the password
 	 * @param user the user
 	 * @param state the session state
-	 * @return true if password is valid or if current user is admin
+	 * @return true if the password meets the applicable requirements
 	 */
 	private boolean validatePassword(String pw, User user, SessionState state) {
+		if (CommonPasswords.isBlocked(pw)) {
+			addAlert(state, rb.getString("pw.common"));
+			return false;
+		}
 		if (pw != null && !hasUpdateAnyPermission() && pwHelper.validatePassword(pw, user) == PasswordRating.FAILED) {
 			addAlert(state, rb.getString(MSG_KEY_PASSWORD_WEAK) + " " + rb.getString(MSG_KEY_PW_STRENGTH_INFO));
 			return false;
