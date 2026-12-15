@@ -36,9 +36,11 @@ import org.sakaiproject.memory.api.MemoryService;
 import org.sakaiproject.test.SakaiKernelTestBase;
 import org.sakaiproject.thread_local.api.ThreadLocalManager;
 import org.sakaiproject.time.api.TimeService;
+import org.sakaiproject.tool.api.Session;
 import org.sakaiproject.tool.api.SessionManager;
 import org.sakaiproject.user.api.User;
 import org.sakaiproject.user.api.UserDirectoryService;
+import org.sakaiproject.user.api.UserEdit;
 import org.sakaiproject.user.api.UserIdInvalidException;
 import org.sakaiproject.user.api.UserNotDefinedException;
 import org.sakaiproject.util.BaseResourceProperties;
@@ -145,7 +147,58 @@ public class BaseUserDirectoryServiceTest extends SakaiKernelTestBase  {
         };
     }
 
-    // TESTS BELOW HERE
+    @Test
+    public void rejectsCommonPasswordsWithoutOptionalStrengthPolicy() throws Exception {
+        UserDirectoryService directory = getService(UserDirectoryService.class);
+        Assert.assertNull(directory.getPasswordPolicy());
+        Assert.assertEquals(UserDirectoryService.PasswordRating.FAILED, directory.validatePassword("test", null));
+        Assert.assertEquals(UserDirectoryService.PasswordRating.PASSED_DEFAULT, directory.validatePassword("a unique password in a longer phrase", null));
+
+        String eid = "blocked-password";
+        Assert.assertThrows(IllegalArgumentException.class, () ->
+                directory.addUser(null, eid, "First", "Last", null, "password", "Guest", null));
+        Assert.assertThrows(UserNotDefinedException.class, () -> directory.getUserByEid(eid));
+
+        UserEdit edit = directory.addUser(null, eid);
+        try {
+            Assert.assertThrows(IllegalArgumentException.class, () -> edit.setPassword(" test "));
+            edit.setPassword("a unique password in a longer phrase");
+            Assert.assertTrue(edit.checkPassword("a unique password in a longer phrase"));
+            edit.setPassword(null);
+            Assert.assertFalse(edit.checkPassword("a unique password in a longer phrase"));
+        } finally {
+            directory.cancelEdit(edit);
+        }
+    }
+
+    @Test
+    public void adminCannotSetCommonPasswordForGuest() throws Exception {
+        Session session = getService(SessionManager.class).getCurrentSession();
+        String previousId = session.getUserId();
+        String previousEid = session.getUserEid();
+        try {
+            session.setUserId("admin");
+            session.setUserEid("admin");
+            Assert.assertTrue(getService(SecurityService.class).isSuperUser());
+            UserDirectoryService directory = getService(UserDirectoryService.class);
+            UserEdit guest = directory.editUser(eidToId.get("localuser"));
+            try {
+                Assert.assertEquals("Guest", guest.getType());
+                Assert.assertThrows(IllegalArgumentException.class, () -> guest.setPassword("password"));
+                Assert.assertTrue(guest.checkPassword("localuserpwd"));
+            } finally {
+                directory.cancelEdit(guest);
+            }
+        } finally {
+            session.setUserId(previousId);
+            session.setUserEid(previousEid);
+        }
+    }
+
+    @Test
+    public void allowsExistingLocalPasswordsAtLoginByDefault() {
+        Assert.assertNotNull(getService(UserDirectoryService.class).authenticate("admin", "admin"));
+    }
 
     @Test
     public void rejectsSlashInNewUserIdBeforeReservingAccount() {
