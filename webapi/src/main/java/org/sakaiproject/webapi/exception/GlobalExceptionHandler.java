@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 import org.sakaiproject.exception.IdUnusedException;
 import org.sakaiproject.exception.PermissionException;
 import org.sakaiproject.exception.InUseException;
@@ -63,6 +64,11 @@ public class GlobalExceptionHandler {
         return createErrorResponse(HttpStatus.SERVICE_UNAVAILABLE, "Server is currently overloaded", ex);
     }
 
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Void> handleResponseStatusException(ResponseStatusException ex) {
+        return ResponseEntity.status(ex.getStatus()).build();
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleAllUncaughtException(Exception ex, WebRequest request) {
         log.error("Uncaught exception", ex);
@@ -80,7 +86,11 @@ public class GlobalExceptionHandler {
             body.put("detail", ex.getMessage());
         }
         
-        log.error("WEBAPI {}: {}", message, ex.toString());
+        if (status.is4xxClientError()) {
+            log.debug("WEBAPI {}: {}", message, ex.toString());
+        } else {
+            log.error("WEBAPI {}: {}", message, ex.toString());
+        }
         log.debug("WEBAPI full exception", ex);
         return new ResponseEntity<>(body, status);
     }
