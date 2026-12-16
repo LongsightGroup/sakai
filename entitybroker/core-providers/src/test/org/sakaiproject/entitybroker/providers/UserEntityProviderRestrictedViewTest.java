@@ -40,6 +40,9 @@ import org.sakaiproject.util.BaseResourceProperties;
 
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -83,6 +86,46 @@ public class UserEntityProviderRestrictedViewTest {
         when(userDirectoryService.getUserByAid(any())).thenThrow(UserNotDefinedException.class);
         when(userDirectoryService.getUser("1")).thenReturn(user);
         when(userDirectoryService.getUser("admin")).thenReturn(admin);
+    }
+
+    @Test
+    public void onlySuperusersCanChooseInternalIds() throws Exception {
+        when(serverConfigurationService.getString("user.registrationTypes", "registered")).thenReturn("registered");
+        when(serverConfigurationService.getString("user.nonAdminTypes", "guest")).thenReturn("guest");
+
+
+        when(developerHelperService.getCurrentUserId()).thenReturn(null);
+        assertCreatedId("registered", "path-id", "body-id", null);
+        assertCreatedId("registered", null, "body-id", null);
+
+        when(developerHelperService.getCurrentUserId()).thenReturn("student");
+        assertCreatedId("guest", "path-id", "body-id", null);
+        assertCreatedId("guest", null, "body-id", null);
+        assertThrows(SecurityException.class, () -> provider.createEntity(new EntityReference("/user"), new EntityUser(), Map.of()));
+
+        when(developerHelperService.getCurrentUserReference()).thenReturn("/user/admin");
+        when(developerHelperService.isUserAdmin("/user/admin")).thenReturn(true);
+        assertCreatedId("staff", "path-id", "body-id", "path-id");
+        assertCreatedId("staff", null, "body-id", "body-id");
+        assertCreatedId("staff", null, null, null);
+    }
+
+    private void assertCreatedId(String type, String pathId, String bodyId, String expectedId) throws Exception {
+        EntityUser user = new EntityUser();
+        user.setType(type);
+        user.setEid("login");
+        user.setId(bodyId);
+        UserEdit edit = mock(UserEdit.class);
+        when(edit.getId()).thenReturn(expectedId == null ? "generated" : expectedId);
+        doAnswer(invocation -> {
+            assertEquals(expectedId, invocation.getArgument(0));
+            assertEquals("login", invocation.getArgument(1));
+            return edit;
+        }).when(userDirectoryService).addUser(nullable(String.class), anyString());
+        EntityReference ref = pathId == null ? new EntityReference("/user") : new EntityReference("user", pathId);
+
+        assertEquals(edit.getId(), provider.createEntity(ref, user, Map.of()));
+        verify(userDirectoryService).commitEdit(edit);
     }
 
     @Test
