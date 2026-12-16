@@ -15,6 +15,7 @@ package org.sakaiproject.webapi.controllers;
 
 import org.sakaiproject.component.api.ServerConfigurationService;
 import org.sakaiproject.messaging.api.UserMessagingService;
+import org.sakaiproject.webapi.security.PublicApi;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -39,6 +40,7 @@ public class EventsController extends AbstractSakaiApiController {
     @Autowired
     private UserMessagingService userMessagingService;
 
+    @PublicApi("Clients need the public Web Push key.")
     @GetMapping("/keys/sakaipush")
     public ResponseEntity<String> getPushKey() {
 
