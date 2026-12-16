@@ -84,7 +84,6 @@
                 <module>msgcntr</module>
                 <module>mycalendar</module>
                 <module>myconnections</module>
-                <module>oauth</module>
                 <module>pasystem</module>
                 <module>plus</module>
                 <module>podcasts</module>
@@ -273,8 +272,6 @@
                 <module>mailsender/api</module>
                 <module>msgcntr/messageforums-api</module>
                 <module>msgcntr/messageforums-hbm</module>
-                <module>oauth/api</module>
-                <module>oauth/dao-hbm</module>
                 <module>pasystem/pasystem-api/api</module>
                 <module>polls/api</module>
                 <module>profile2/api</module>

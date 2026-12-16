@@ -33,11 +33,6 @@
             <groupId>javax.servlet</groupId>
             <artifactId>javax.servlet-api</artifactId>
         </dependency>
-        <!-- oAuth dependency -->
-        <dependency>
-            <groupId>org.sakaiproject.oauth</groupId>
-            <artifactId>oauth-api</artifactId>
-        </dependency>
         <!-- Kernel dependencies -->
         <dependency>
             <groupId>org.sakaiproject.kernel</groupId>
