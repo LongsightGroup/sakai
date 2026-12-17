@@ -195,6 +195,16 @@ public class UsersAction extends PagedResourceActionII
 	 */
 	protected List<User> readResourcesPage(SessionState state, int first, int last)
 	{
+		if (securityService.isSuperUser()) {
+			String search = StringUtils.trimToNull((String) state.getAttribute(STATE_SEARCH));
+			return search == null ? userDirectoryService.getUsers(first, last)
+					: userDirectoryService.searchUsers(search, first, last);
+		}
+
+		return getInstitutionUsers();
+	}
+
+	private List<User> getInstitutionUsers() {
 		// Get the current user's lamp_inst value
 		Integer currentUserLampInst = getCurrentUserLampInst();
 		
@@ -260,6 +270,11 @@ public class UsersAction extends PagedResourceActionII
 	 */
 	protected int sizeResources(SessionState state)
 	{
+		if (securityService.isSuperUser()) {
+			String search = StringUtils.trimToNull((String) state.getAttribute(STATE_SEARCH));
+			return search == null ? userDirectoryService.countUsers() : userDirectoryService.countSearchUsers(search);
+		}
+
 		// Get the current user's lamp_inst value
 		Integer currentUserLampInst = getCurrentUserLampInst();
 		
@@ -339,7 +354,8 @@ public class UsersAction extends PagedResourceActionII
 			resultSet = statement.executeQuery();
 			
 			if (resultSet.next()) {
-				return resultSet.getInt("lamp_inst");
+				int lampInst = resultSet.getInt("lamp_inst");
+				return resultSet.wasNull() ? null : lampInst;
 			}
 		} catch (Exception e) {
 			log.error("Error getting lamp_inst value for user " + userId, e);
@@ -545,45 +561,17 @@ public class UsersAction extends PagedResourceActionII
 		// put the service in the context
 		context.put("service", userDirectoryService);
 
-		// Get the current user's lamp_inst value
-		Integer currentUserLampInst = getCurrentUserLampInst();
-		
-		// If the current user doesn't have a lamp_inst value, return an empty list
-		List<User> users = new ArrayList<>();
-		if (currentUserLampInst != null) {
-			// Get all user IDs with the same lamp_inst value
-			List<String> userIds = getUserIdsByLampInst(currentUserLampInst);
-			
-			// Get all users at once using the user IDs
-			try {
-				users = userDirectoryService.getUsers(userIds);
-			} catch (Exception e) {
-				log.error("Error getting users by IDs", e);
-			}
-		}
-		
-		// Get last login information for all users at once
-		List<String> userIds = new ArrayList<>();
+		boolean systemWide = securityService.isSuperUser();
+		context.put("systemWide", systemWide);
+		List<User> users = systemWide ? prepPage(state) : getInstitutionUsers();
+		context.put("users", users);
+
+		List<String> userIds = new ArrayList<>(users.size());
 		for (User user : users) {
 			userIds.add(user.getId());
 		}
-		
-		// Get last login information for all users at once
-		Map<String, String> lastLoginMap = getLastLoginForUsers(userIds);
-		
-		// Add last login information to each user
-		for (User user : users) {
-			String lastLogin = lastLoginMap.get(user.getId());
-			if (lastLogin != null) {
-				((UserEdit)user).getPropertiesEdit().addProperty("LastLogin", lastLogin);
-			}
-		}
+		context.put("lastLogins", getLastLoginForUsers(userIds));
 
-		// put all users into the context
-		context.put("users", users);
-
-		// build the menu
-		
 		Menu bar = new MenuImpl();
 		if (userDirectoryService.allowAddUser())
 		{
@@ -591,16 +579,21 @@ public class UsersAction extends PagedResourceActionII
 			bar.add(new MenuEntry(rb.getString("import.user.file"), null, true, MenuItem.CHECKED_NA, "doImport"));
 		}
 
-		// Set total count for display
-		int totalNumber = users.size();
-		context.put("totalNumber", Integer.valueOf(totalNumber));
-		
-		// Disable paging - show all users
-		context.put("startNumber", Integer.valueOf(1));
-		context.put("endNumber", Integer.valueOf(totalNumber));
-		
-		// Add the search commands
-		//addSearchMenus(bar, state, rb.getString("useact.search"));
+		if (systemWide) {
+			addSearchMenus(bar, state, rb.getString("useact.search"));
+			if (!users.isEmpty()) {
+				pagingInfoToContext(state, context);
+				int offset = (Integer) state.getAttribute(STATE_TOP_PAGE_MESSAGE);
+				context.put("params", new Object[] {
+					offset + 1, offset + users.size(), state.getAttribute(STATE_NUM_MESSAGES)
+				});
+				List<Integer[]> sizes = new ArrayList<>();
+				for (int size : PAGESIZES) {
+					sizes.add(new Integer[] { size });
+				}
+				context.put("list", sizes);
+			}
+		}
 
 		if (bar.size() > 0)
 		{

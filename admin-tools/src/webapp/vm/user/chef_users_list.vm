@@ -1,5 +1,10 @@
 ## $Header: /cvs/sakai2/legacy/tools/src/webapp/vm/admin/chef_users_list.vm,v 1.2 2005/05/19 19:53:01 gsilver.umich.edu Exp $
 #javascript("/library/js/spinner.js")
+#if ($systemWide)
+<script type="text/javascript">
+	focus_path = ["search"];
+</script>
+#else
 ${includeLatestJQuery}
 ## Add DataTables CSS and JS
 <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/1.13.4/css/dataTables.bootstrap5.min.css">
@@ -61,6 +66,7 @@ ${includeLatestJQuery}
 		$('#userCountDisplay').html('Total: ' + totalUsers + ' users');
 	});
 </script>
+#end
 <div class="portletBody">
 #if($menu)
 	#toolbar($menu)
@@ -71,17 +77,17 @@ ${includeLatestJQuery}
 
 		#if ($alertMessage)<div class="sak-banner-error">$tlang.getString("useconrem.alert") $formattedText.escapeHtml($alertMessage)</div>#end
 		#if ($successMessage)<div class="sak-banner-success">$formattedText.escapeHtml($successMessage)</div>#end
-		<div class="instruction d-none">
+		#if ($systemWide)
+		<div class="instruction">
 			$tlang.getString("uselis.theare")
 		</div>
 		
 		##paging widget
-		<div class="listNav d-none">
-						#if($totalNumber>0)
+		#if ($users.size() > 0)
+		<div class="listNav">
 						<div class="instruction" id="pagingHeader">
 						$tlang.getFormattedMessage("uselis.list.youare_of_results", $params)
 						</div>
-						#end
 						#if ($pagesize != 0)
 							<form name="firstpageForm" class="inlineForm" method="post" action="#toolForm("$action")">
 								<fieldset><legend>$tlang.getString("uselis.first")</legend>
@@ -131,10 +137,14 @@ ${includeLatestJQuery}
 							</form>
 						#end
 		</div> ##end navPanel
+		#end
+		#end
 				
 
 #if ($users.size() > 0)
+			#if (!$systemWide)
 			<div class="user-count-display" id="userCountDisplay"></div>
+			#end
 			<table id="userTable" class="table table-hover table-striped table-bordered" summary ="$tlang.getString("uselis.lisof")">
 				<thead>
 					<tr>
@@ -163,7 +173,7 @@ ${includeLatestJQuery}
 						<td headers="Email">$formattedText.escapeHtml($user.Email)</td>
 						<td headers="Type" class="d-none d-sm-table-cell">$formattedText.escapeHtml($user.Type)</td>
 						<td headers="Status" class="d-none d-sm-table-cell">#if($!user.Properties.getProperty("disabled")) $tlang.getString("disabled") #else $tlang.getString("enabled") #end</td>
-						<td headers="LastLogin" class="d-none d-sm-table-cell">$!user.Properties.getProperty("LastLogin")</td>
+						<td headers="LastLogin" class="d-none d-sm-table-cell">$!lastLogins.get($user.Id)</td>
 						<td headers="Id" class="d-none d-sm-table-cell">$formattedText.escapeHtml($user.Id)
 						</td>
 					</tr>
