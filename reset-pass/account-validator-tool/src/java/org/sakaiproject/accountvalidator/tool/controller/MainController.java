@@ -832,14 +832,10 @@ public class MainController {
                     return jsonResponse;
                 }
 
-                // SAK-22427
-                if (userDirectoryService.getPasswordPolicy() != null) {
-                        UserDirectoryService.PasswordRating rating = userDirectoryService.validatePassword(formPw1, u);
-                        if (UserDirectoryService.PasswordRating.FAILED.equals(rating)) {
-                            userDirectoryService.cancelEdit(u);
-                            jsonResponse.put("error", messageSource.getMessage("validate.password.fail", null, userLocale));
-                            return jsonResponse;
-                        }
+                if (UserDirectoryService.PasswordRating.FAILED.equals(userDirectoryService.validatePassword(formPw1, u))) {
+                    userDirectoryService.cancelEdit(u);
+                    jsonResponse.put("error", messageSource.getMessage("validate.password.fail", null, userLocale));
+                    return jsonResponse;
                 }
 
                 u.setPassword(formPw1);
@@ -922,11 +918,12 @@ public class MainController {
             return jsonResponse;
         }
 
-        log.debug(vc.getUserEid() + ": " + vc.getPassword1());
-        User u = userDirectoryService.authenticate(vc.getUserEid(), vc.getPassword1());
-
-        if (u == null) {
-            log.warn("authentification failed for " + vc.getUserEid());
+        Authentication authentication;
+        try {
+            authentication = authenticationManager.authenticate(
+                    new IdPwEvidence(vc.getUserEid(), vc.getPassword1(), httpServletRequest.getRemoteAddr()));
+        } catch (AuthenticationException e) {
+            log.debug("Account claim authentication failed for {}", vc.getUserEid());
             jsonResponse.put("error", loginFailed);
             return jsonResponse;
         }
@@ -934,7 +931,7 @@ public class MainController {
         ValidationAccount va = validationLogic.getVaLidationAcountBytoken(vc.getValidationToken());
 
         if (va == null) {
-            log.warn("Couldn't obtain a ValidationAccount object for token: " + vc.getValidationToken());
+            log.warn("Could not obtain an account validation record");
             jsonResponse.put("error", loginFailed);
             return jsonResponse;
         }
@@ -959,14 +956,14 @@ public class MainController {
         authenticateUser(vc, oldUserRef);
 
         //we can't merge an account into itself
-        if (u.getId().equals(va.getUserId())) {
+        if (authentication.getUid().equals(va.getUserId())) {
             log.warn("using the same accounts for validation!"); 
             jsonResponse.put("error", messageSource.getMessage("validate.sameAccount", null, userLocale));
             return jsonResponse;
         }
 
         try {
-            validationLogic.mergeAccounts(va.getUserId(), u.getReference());
+            validationLogic.mergeAccounts(va.getUserId(), userDirectoryService.userReference(authentication.getUid()));
             //delete the token
             validationLogic.deleteValidationAccount(va);
 
@@ -1001,14 +998,13 @@ public class MainController {
 
     private boolean validateLogin(String userId, String password) {
         try {
-            User u = userDirectoryService.authenticate(userDirectoryService.getUserEid(userId), password);
-            if (u != null) {
-                return true;
-            }
-        } catch (UserNotDefinedException e) {
-            log.error(e.getMessage(), e);
+            authenticationManager.authenticate(new IdPwEvidence(
+                    userDirectoryService.getUserEid(userId), password, httpServletRequest.getRemoteAddr()));
+            return true;
+        } catch (UserNotDefinedException | AuthenticationException e) {
+            log.debug("Account validation authentication failed for {}", userId);
+            return false;
         }
-        return false;
     }
 
     private String getFormattedMinutes(int totalMinutes, Locale userLocale) {

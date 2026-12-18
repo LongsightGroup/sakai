@@ -24,6 +24,7 @@ import java.util.Map;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 
+import org.apache.commons.lang3.StringUtils;
 import org.azeckoski.reflectutils.FieldUtils;
 import org.azeckoski.reflectutils.ReflectUtils;
 
@@ -40,11 +41,10 @@ import org.sakaiproject.entitybroker.entityprovider.extension.ActionReturn;
 import org.sakaiproject.entitybroker.entityprovider.extension.Formats;
 import org.sakaiproject.entitybroker.entityprovider.search.Restriction;
 import org.sakaiproject.entitybroker.entityprovider.search.Search;
+import org.sakaiproject.entitybroker.exception.EntityNotFoundException;
 import org.sakaiproject.entitybroker.providers.model.EntityUser;
 import org.sakaiproject.entitybroker.util.AbstractEntityProvider;
-import org.sakaiproject.exception.IdUnusedException;
-import org.sakaiproject.site.api.Site;
-import org.sakaiproject.site.api.SiteService;
+import org.sakaiproject.user.api.CommonPasswords;
 import org.sakaiproject.user.api.User;
 import org.sakaiproject.user.api.UserAlreadyDefinedException;
 import org.sakaiproject.user.api.UserDirectoryService;
@@ -67,7 +67,6 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
     private static final String ID_PREFIX = "id=";
 
     private UserDirectoryService userDirectoryService;
-    private SiteService siteService;
     private DeveloperHelperService developerHelperService;
     private ServerConfigurationService serverConfigurationService;
 
@@ -84,10 +83,8 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
 
     @EntityCustomAction(action="exists", viewKey=EntityView.VIEW_SHOW)
     public boolean checkUserExists(EntityView view) {
-        String userId = view.getEntityReference().getId();
-        userId = findAndCheckUserId(userId, null);
-        boolean exists = (userId != null);
-        return exists;
+        EntityReference ref = view.getEntityReference();
+        return canViewUser(ref, getUserByIdEid(ref.getId()));
     }
 
     @EntityCustomAction(action="validatePassword", viewKey=EntityView.VIEW_NEW)
@@ -121,27 +118,16 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
     }
 
     public String createEntity(EntityReference ref, Object entity, Map<String, Object> params) {
-        String userId = null;
-        if (ref.getId() != null && ref.getId().length() > 0) {
-            userId = ref.getId();
-        }
         if (entity.getClass().isAssignableFrom(User.class)) {
             // if someone passes in a user or useredit
             User user = (User) entity;
-            if (userId == null && user.getId() != null) {
-                userId = user.getId();
-            }
-
-            //check if this user can add an account of this type
-            if (!canAddAccountType(user.getType())) {
-                throw new SecurityException("User can't add an account of type: " + user.getType());
-            }
+            String userId = getUserIdForCreation(ref, user);
 
             // NOTE: must assign empty password if user is created this way.... it sucks -AZ
             try {
                 User newUser = userDirectoryService.addUser(userId, user.getEid(), user.getFirstName(), user.getLastName(), 
                         user.getEmail(), "", user.getType(), user.getProperties());
-                userId = newUser.getId();
+                return newUser.getId();
             } catch (UserIdInvalidException e) {
                 throw new IllegalArgumentException("User ID is invalid, id=" + user.getId() + ", eid="+user.getEid(), e);
             } catch (UserAlreadyDefinedException e) {
@@ -152,17 +138,11 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         } else if (entity.getClass().isAssignableFrom(EntityUser.class)) {
             // if they instead pass in the EntityUser object
             EntityUser user = (EntityUser) entity;
-            if (userId == null && user.getId() != null) {
-                userId = user.getId();
-            }
-
-            //check if this user can add an account of this type
-            if (!canAddAccountType(user.getType())) {
-                throw new SecurityException("User can't add an account of type: " + user.getType());
-            }
+            String userId = getUserIdForCreation(ref, user);
 
             try {
 
+                CommonPasswords.requireAllowed(user.getPassword());
                 UserEdit edit = userDirectoryService.addUser(userId, user.getEid());
                 edit.setEmail(user.getEmail());
                 edit.setFirstName(user.getFirstName());
@@ -176,7 +156,7 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
                     rpe.addProperty(key, value);
                 }
                 userDirectoryService.commitEdit(edit);
-                userId = edit.getId();
+                return edit.getId();
             } catch (UserIdInvalidException e) {
                 throw new IllegalArgumentException("User ID is invalid: " + user.getId(), e);
             } catch (UserAlreadyDefinedException e) {
@@ -187,7 +167,6 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         } else {
             throw new IllegalArgumentException("Invalid entity for creation, must be User or EntityUser object");
         }
-        return userId;
     }
 
     public Object getSampleEntity() {
@@ -200,13 +179,14 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
             throw new IllegalArgumentException("Cannot update, No userId in provided reference: " + ref);
         }
         User user = getUserByIdEid(userId);
-        UserEdit edit = null;
+        if (user == null) {
+            throw userNotFound(ref);
+        }
+        UserEdit edit;
         try {
             edit = userDirectoryService.editUser(user.getId());
-        } catch (UserNotDefinedException e) {
-            throw new IllegalArgumentException("Invalid user: " + ref + ":" + e.getMessage());
-        } catch (UserPermissionException e) {
-            throw new SecurityException("Permission denied: User cannot be updated: " + ref);
+        } catch (UserNotDefinedException | UserPermissionException e) {
+            throw userNotFound(ref);
         } catch (UserLockedException e) {
             throw new RuntimeException("Something strange has failed with Sakai: " + e.getMessage());
         }
@@ -223,9 +203,15 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         } else if (entity.getClass().isAssignableFrom(EntityUser.class)) {
             // if they instead pass in the myuser object
             EntityUser u = (EntityUser) entity;
-            edit.setEmail(u.getEmail());
-            edit.setFirstName(u.getFirstName());
-            edit.setLastName(u.getLastName());
+            if (u.hasEmailUpdate()) {
+                edit.setEmail(u.getEmail());
+            }
+            if (u.hasFirstNameUpdate()) {
+                edit.setFirstName(u.getFirstName());
+            }
+            if (u.hasLastNameUpdate()) {
+                edit.setLastName(u.getLastName());
+            }
             // put in properties
             ResourcePropertiesEdit rpe = edit.getPropertiesEdit();
             for (String key : u.getProps().keySet()) {
@@ -248,17 +234,16 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
             throw new IllegalArgumentException("Cannot delete, No userId in provided reference: " + ref);
         }
         User user = getUserByIdEid(userId);
-        if (user != null) {
-            try {
-                UserEdit edit = userDirectoryService.editUser(user.getId());
-                userDirectoryService.removeUser(edit);
-            } catch (UserNotDefinedException e) {
-                throw new IllegalArgumentException("Invalid user: " + ref + ":" + e.getMessage());
-            } catch (UserPermissionException e) {
-                throw new SecurityException("Permission denied: User cannot be removed: " + ref);
-            } catch (UserLockedException e) {
-                throw new RuntimeException("Something strange has failed with Sakai: " + e.getMessage());
-            }
+        if (user == null) {
+            throw userNotFound(ref);
+        }
+        try {
+            UserEdit edit = userDirectoryService.editUser(user.getId());
+            userDirectoryService.removeUser(edit);
+        } catch (UserNotDefinedException | UserPermissionException e) {
+            throw userNotFound(ref);
+        } catch (UserLockedException e) {
+            throw new RuntimeException("Something strange has failed with Sakai: " + e.getMessage());
         }
     }
 
@@ -266,11 +251,15 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         if (ref.getId() == null) {
             return new EntityUser();
         }
-        String userId = ref.getId();
-        User user = getUserByIdEid(userId);
-        // convert and check permissions
-        EntityUser eu = convertUser(ref, user, hasProfile());
-        return eu;
+        User user = getUserByIdEid(ref.getId());
+        if (!canViewUser(ref, user)) {
+            throw userNotFound(ref);
+        }
+        return new EntityUser(user);
+    }
+
+    private EntityNotFoundException userNotFound(EntityReference ref) {
+        return new EntityNotFoundException("User record not found", ref.toString());
     }
 
     /**
@@ -312,11 +301,12 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         if (restrict == null) {
             users = userDirectoryService.getUsers((int) search.getStart(), (int) search.getLimit());
         }
-        // convert these into EntityUser objects
+
         List<EntityUser> entityUsers = new ArrayList<>();
-        boolean hasProfile = hasProfile();
         for (User user : users) {
-            entityUsers.add( convertUser(ref, user, hasProfile) );
+            if (canViewUser(ref, user)) {
+                entityUsers.add(new EntityUser(user));
+            }
         }
         return entityUsers;
     }
@@ -497,11 +487,7 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
     }
 
     private String removePrefix(String currentUserId) {
-        if (currentUserId.startsWith("/user/")) {
-            // assume the form of "/user/userId" (the UDS method is protected)
-            currentUserId = new EntityReference(currentUserId).getId();
-        }
-        return currentUserId;
+        return StringUtils.removeStart(currentUserId, "/user/");
     }
 
     /**
@@ -538,48 +524,14 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
         return entityUser;
     }
 
-    /**
-     * This checks how what details the current user should be able to see about user.
-     * @param user The user to convert.
-     * @return The user ready to be serialised
-     * @throws SecurityException If the current user can't access this user.
-     */
-     EntityUser convertUser(EntityReference ref, User user, boolean hasProfile) {
-        if (developerHelperService.getCurrentUserId() == null) {
-            throw new SecurityException("Anonymous access is not permitted to user information: "+ ref);
-        }
-        // If config, internal request or admin, give full access
-        if (developerHelperService.getConfigurationSetting("entity.users.viewall", false) ||
-                developerHelperService.isEntityRequestInternal(ref.toString()) ||
-                user.getId().equals(developerHelperService.getCurrentUserId()) ||
-                developerHelperService.isUserAllowedInEntityReference(developerHelperService.getCurrentUserReference(), UserDirectoryService.SECURE_VIEW_USER_ANY, user.getReference())) {
-            EntityUser eu = new EntityUser(user);
-            return eu;
-        } else if (hasProfile) {
-            // Show restricted view
-            EntityUser eu = new EntityUser(user.getEid(), user.getEmail(), user.getFirstName(), user.getLastName(), user.getDisplayName(), user.getDisplayId(), null, user.getType());
-            eu.setId(user.getId());
-            return eu;
-        }
-        throw new SecurityException("Current user ("+developerHelperService.getCurrentUserReference()+") cannot access information for: " + ref);
-    }
-
-    /**
-     * @return <code>true</code> if the current user has the profile tool in their My Workspace.
-     */
-    private boolean hasProfile() {
-        boolean hasProfile = false;
+    private boolean canViewUser(EntityReference ref, User user) {
         String currentUserId = developerHelperService.getCurrentUserId();
-        if (currentUserId != null) {
-            String userSiteId = siteService.getUserSiteId(currentUserId);
-            try {
-                Site userSite = siteService.getSite(userSiteId);
-                hasProfile = userSite.getToolForCommonId("sakai.profile2") != null;
-            } catch (IdUnusedException e) {
-                // Ignore
-            }
-        }
-        return hasProfile;
+        return user != null && currentUserId != null
+                && (developerHelperService.getConfigurationSetting("entity.users.viewall", false) ||
+                developerHelperService.isEntityRequestInternal(ref.toString()) ||
+                user.getId().equals(currentUserId) ||
+                developerHelperService.isUserAllowedInEntityReference(developerHelperService.getCurrentUserReference(),
+                        UserDirectoryService.SECURE_VIEW_USER_ANY, user.getReference()));
     }
 
     /**
@@ -627,20 +579,19 @@ public class UserEntityProvider extends AbstractEntityProvider implements CoreEn
     }
 
 
-    /**
-     * Can the current user add an account of this type see KNL-357
-     * @param type
-     * @return
-     */
-    private boolean canAddAccountType(String type) {
-        log.debug("canAddAccountType(" + type + ")");
-        //admin can always add users
-        if (developerHelperService.isUserAdmin(developerHelperService.getCurrentUserReference()))
-        {
-            log.debug("Admin user is allowed!");
-            return true;
+    private String getUserIdForCreation(EntityReference ref, User user) {
+        if (developerHelperService.isUserAdmin(developerHelperService.getCurrentUserReference())) {
+            return StringUtils.defaultIfEmpty(ref.getId(), user.getId());
         }
+        if (!canAddAccountType(user.getType())) {
+            throw new SecurityException("User can't add an account of type: " + user.getType());
+        }
+        // Let the directory assign the internal ID.
+        return null;
+    }
 
+    // Account type restrictions for non-superusers (KNL-357).
+    private boolean canAddAccountType(String type) {
         String currentSessionUserId = developerHelperService.getCurrentUserId();
         log.debug("checking if " + currentSessionUserId + " can add account of type: " + type);
 

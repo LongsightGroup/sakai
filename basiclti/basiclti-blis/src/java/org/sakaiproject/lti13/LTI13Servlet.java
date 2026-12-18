@@ -43,6 +43,7 @@ import org.apache.commons.lang3.math.NumberUtils;
 
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
 import java.security.Key;
 import java.security.KeyPairGenerator;
 import java.util.logging.Level;
@@ -133,8 +134,10 @@ public class LTI13Servlet extends HttpServlet {
 
     private CacheManager cacheManager;
     private Cache cache;
+    private Cache clientAssertionReplayCache;
 
 	private static final String CACHE_NAME = LTI13Servlet.class.getName() + "_cache";
+	private static final String CLIENT_ASSERTION_REPLAY_CACHE_NAME = "org.sakaiproject.lti13.ClientAssertionReplay_cache";
 	private static final String CACHE_PUBLIC = "key::public";
 	private static final String CACHE_PRIVATE = "key::private";
 
@@ -149,6 +152,7 @@ public class LTI13Servlet extends HttpServlet {
 
         cacheManager = (CacheManager) ComponentManager.get("org.sakaiproject.ignite.SakaiCacheManager");
         cache = cacheManager.getCache(CACHE_NAME);
+        clientAssertionReplayCache = cacheManager.getCache(CLIENT_ASSERTION_REPLAY_CACHE_NAME);
 
 		// Lets try to load from properties
 		if (tokenKeyPair == null) {
@@ -220,6 +224,14 @@ public class LTI13Servlet extends HttpServlet {
 			return;
 		}
 
+		// Get the course groups for a site
+		// /imsblis/lti13/groupservice/{site-id}
+		if (parts.length == 5 && "groupservice".equals(parts[3])) {
+			String site_id = parts[4];
+			handleGroupService(site_id, request, response);
+			return;
+		}
+
 		// List lineitems created by a placement
 		// /imsblis/lti13/lineitems/{signed-placement}
 		if (parts.length == 5 && "lineitems".equals(parts[3]) ) {
@@ -269,11 +281,6 @@ public class LTI13Servlet extends HttpServlet {
 			return;
 		}
 
-		// /imsblis/lti13/proxy
-		if (parts.length == 4 && "proxy".equals(parts[3])) {
-			handleProxy(request, response);
-			return;
-		}
 
 		// /imsblis/lti13/postverify/{signed-placement}
 		if (SakaiBLTIUtil.checkSendPostVerify() && parts.length == 5 && "postverify".equals(parts[3])) {
@@ -401,62 +408,6 @@ public class LTI13Servlet extends HttpServlet {
 		log.error("Unrecognized POST request parts={} request={}", parts.length, uri);
 		LTI13Util.return400(response, "Unrecognized POST request parts="+parts.length+" request="+uri);
 
-	}
-
-	// A very locked down proxy - JSON Only
-	protected void handleProxy(HttpServletRequest request, HttpServletResponse response) {
-		String proxyUrl = request.getParameter("proxyUrl");
-		if ( proxyUrl == null ) {
-			LTI13Util.return400(response, "Missing proxyUrl");
-			return;
-		}
-
-		Session sess = SessionManager.getCurrentSession();
-		if ( sess == null || sess.getUserId() == null ) {
-			response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-			return;
-		}
-
-		// https://stackoverflow.com/a/43708457/1994792
-		try {
-			java.net.URL url = new java.net.URL(proxyUrl);
-			java.net.HttpURLConnection con = (java.net.HttpURLConnection) url.openConnection();
-			con.setRequestMethod("GET");
-			con.setConnectTimeout(3000);
-			con.setReadTimeout(3000);
-			con.setInstanceFollowRedirects(true);
-
-			try ( java.io.BufferedReader in = new java.io.BufferedReader(
-				new java.io.InputStreamReader(con.getInputStream())) )
-			{
-				String inputLine;
-				StringBuffer content = new StringBuffer();
-				while ((inputLine = in.readLine()) != null) {
-					content.append(inputLine);
-				}
-				if ( content.length() > 10000 ) {
-					LTI13Util.return400(response, "Content too long");
-					return;
-				}
-
-				String jsonString = content.toString();
-
-				Object js = JSONValue.parse(jsonString);
-				if (js == null || !(js instanceof JSONObject)) {
-					LTI13Util.return400(response, "Badly formatted JSON");
-					return;
-				}
-
-				response.setContentType(APPLICATION_JSON);
-				PrintWriter out = response.getWriter();
-
-				out.println(((JSONObject) js).toJSONString());
-			} catch (Exception e) {
-				response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-			}
-		} catch (Exception e) {
-			response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-		}
 	}
 
 	// LTI PostVerify
@@ -803,11 +754,15 @@ public class LTI13Servlet extends HttpServlet {
 		}
 
 		String grant_type = request.getParameter(ClientAssertion.GRANT_TYPE);
+		String client_assertion_type = request.getParameter(ClientAssertion.CLIENT_ASSERTION_TYPE);
 		String client_assertion = request.getParameter(ClientAssertion.CLIENT_ASSERTION);
 		String scope = request.getParameter(ClientAssertion.SCOPE);
 		String missing = "";
 		if (grant_type == null) {
 			missing += " " + "grant_type";
+		}
+		if (client_assertion_type == null) {
+			missing += " " + "client_assertion_type";
 		}
 		if (client_assertion == null) {
 			missing += " " + "client_assertion";
@@ -821,17 +776,26 @@ public class LTI13Servlet extends HttpServlet {
 			return;
 		}
 
+		String tokenRequestError = LTI13TokenRequestValidator.validateTokenRequest(grant_type, client_assertion_type);
+		if (tokenRequestError != null) {
+			LTI13Util.return400(response, "invalid_request", tokenRequestError);
+			log.error("Invalid token request for tool {}: {}", tool_id, tokenRequestError);
+			return;
+		}
+
 		String body = LTI13JwtUtil.rawJwtBody(client_assertion);
 		if (body == null) {
 			LTI13Util.return400(response, "Could not find Jwt Body in client_assertion");
-			log.error("Could not find Jwt Body in client_assertion\n{}", client_assertion);
+			log.error("Could not find Jwt Body in client_assertion");
+
 			return;
 		}
 
 		JSONObject jsonHeader = LTI13JwtUtil.jsonJwtHeader(client_assertion);
 		if (jsonHeader == null) {
 			LTI13Util.return400(response, "Could not parse Jwt Header in client_assertion");
-			log.error("Could not parse Jwt Header in client_assertion\n{}", client_assertion);
+			log.error("Could not parse Jwt Header in client_assertion");
+
 			return;
 		}
 
@@ -859,11 +823,36 @@ public class LTI13Servlet extends HttpServlet {
 			return;
 		}
 
-		Jws<Claims> claims = Jwts.parser().setAllowedClockSkewSeconds(60).setSigningKey(publicKey).parseClaimsJws(client_assertion);
+		Jws<Claims> claims = null;
+		try {
+			claims = Jwts.parser().setAllowedClockSkewSeconds(60).setSigningKey(publicKey).parseClaimsJws(client_assertion);
+		} catch (JwtException | IllegalArgumentException e) {
+			log.error("Could not verify client_assertion for tool {}", tool_id, e);
+			LTI13Util.return400(response, "invalid_client", "Could not verify client_assertion");
+			return;
+		}
 
 		if (claims == null) {
 			LTI13Util.return400(response, "Could not verify signature");
 			log.error("Could not verify signature {}", tool_id);
+			return;
+		}
+
+		String tokenAudience = getOurServerUrl() + LTI13_PATH + "token/" + toolKey;
+		String claimError = LTI13TokenRequestValidator.validateClientAssertionClaims(claims.getBody(), (String) tool.get(LTIService.LTI13_CLIENT_ID), tokenAudience);
+		if (claimError != null) {
+			LTI13Util.return400(response, "invalid_client", claimError);
+			log.error("Invalid client_assertion for tool {}: {}", tool_id, claimError);
+			return;
+		}
+
+		LTI13TokenRequestValidator.ClientAssertionReplayResult replayResult =
+				LTI13TokenRequestValidator.validateClientAssertionReplay(clientAssertionReplayCache, claims.getBody(), (String) tool.get(LTIService.LTI13_CLIENT_ID));
+		if (replayResult == LTI13TokenRequestValidator.ClientAssertionReplayResult.CACHE_UNAVAILABLE) {
+			log.warn("Client assertion replay cache unavailable for tool {} client {}; continuing without replay cache", tool_id, (String) tool.get(LTIService.LTI13_CLIENT_ID));
+		} else if (replayResult == LTI13TokenRequestValidator.ClientAssertionReplayResult.REPLAYED) {
+			LTI13Util.return400(response, "invalid_client", replayResult.getClientMessage());
+			log.error("Invalid client_assertion replay state for tool {}: {}", tool_id, replayResult.getClientMessage());
 			return;
 		}
 
@@ -885,7 +874,7 @@ public class LTI13Servlet extends HttpServlet {
 		if (scope.contains(LTI13ConstantsUtil.SCOPE_LINEITEM_READONLY)) {
 			if (allowLineItems != 1) {
 				LTI13Util.return400(response, "invalid_scope", LTI13ConstantsUtil.SCOPE_LINEITEM_READONLY);
-				log.error("Scope lineitem not allowed {}", tool_id);
+				log.error("Scope lineitem readonly not allowed {}", tool_id);
 				return;
 			}
 			returnScopeSet.add(LTI13ConstantsUtil.SCOPE_LINEITEM_READONLY);
@@ -907,7 +896,7 @@ public class LTI13Servlet extends HttpServlet {
 		if (scope.contains(LTI13ConstantsUtil.SCOPE_SCORE)) {
 			if (allowOutcomes != 1 || allowLineItems != 1) {
 				LTI13Util.return400(response, "invalid_scope", LTI13ConstantsUtil.SCOPE_SCORE);
-				log.error("Scope lineitem not allowed {}", tool_id);
+				log.error("Scope score not allowed {}", tool_id);
 				return;
 			}
 			returnScopeSet.add(LTI13ConstantsUtil.SCOPE_SCORE);
@@ -918,7 +907,7 @@ public class LTI13Servlet extends HttpServlet {
 		if (scope.contains(LTI13ConstantsUtil.SCOPE_RESULT_READONLY)) {
 			if (allowOutcomes != 1 || allowLineItems != 1) {
 				LTI13Util.return400(response, "invalid_scope", LTI13ConstantsUtil.SCOPE_RESULT_READONLY);
-				log.error("Scope lineitem not allowed {}", tool_id);
+				log.error("Scope result readonly not allowed {}", tool_id);
 				return;
 			}
 			returnScopeSet.add(LTI13ConstantsUtil.SCOPE_RESULT_READONLY);
@@ -929,12 +918,23 @@ public class LTI13Servlet extends HttpServlet {
 		if (scope.contains(LTI13ConstantsUtil.SCOPE_NAMES_AND_ROLES)) {
 			if (allowRoster != 1) {
 				LTI13Util.return400(response, "invalid_scope", LTI13ConstantsUtil.SCOPE_NAMES_AND_ROLES);
-				log.error("Scope lineitem not allowed {}", tool_id);
+				log.error("Scope names and roles not allowed {}", tool_id);
 				return;
 			}
 			returnScopeSet.add(LTI13ConstantsUtil.SCOPE_NAMES_AND_ROLES);
 
 			sat.addScope(SakaiAccessToken.SCOPE_ROSTER);
+		}
+
+		if (scope.contains(LTI13ConstantsUtil.SCOPE_CONTEXTGROUP_READONLY)) {
+			if (allowRoster != 1) {
+				LTI13Util.return400(response, "invalid_scope", LTI13ConstantsUtil.SCOPE_CONTEXTGROUP_READONLY);
+				log.error("Scope context group not allowed {}", tool_id);
+				return;
+			}
+			returnScopeSet.add(LTI13ConstantsUtil.SCOPE_CONTEXTGROUP_READONLY);
+
+			sat.addScope(SakaiAccessToken.SCOPE_CONTEXTGROUP_READONLY);
 		}
 
 		String payload = JacksonUtil.toString(sat);
@@ -1012,7 +1012,6 @@ public class LTI13Servlet extends HttpServlet {
 			return;
 		}
 
-		// YADA
 		Site site = null;
 		Map<String, Object> tool = null;
 		Map<String, Object> content = null;
@@ -1114,7 +1113,7 @@ public class LTI13Servlet extends HttpServlet {
 		String authorization = request.getHeader("authorization");
 
 		if (authorization == null || !authorization.startsWith("Bearer")) {
-			log.error("Invalid authorization {}", authorization);
+			log.error("Invalid authorization header");
 			LTI13Util.return400(response, "invalid_authorization");
 			return;
 		}
@@ -1122,7 +1121,7 @@ public class LTI13Servlet extends HttpServlet {
 		// https://stackoverflow.com/questions/7899525/how-to-split-a-string-by-space/7899558
 		String[] parts = authorization.split("\\s+");
 		if (parts.length != 2 || parts[1].length() < 1) {
-			log.error("Bad authorization {}", authorization);
+			log.error("Malformed authorization header");
 			LTI13Util.return400(response, "invalid_authorization");
 			return;
 		}
@@ -1191,7 +1190,8 @@ public class LTI13Servlet extends HttpServlet {
 		// Check the one time use token expiration
 		int delta = 60*60; // An hour
 		if ( ! LTI13Util.timeStampCheck(registration_token, delta) ) {
-			log.error("Expired registration_token \n"+registration_token+":\n tool_token=\n"+tool_token+":");
+			log.error("Expired registration_token");
+
 			response.setStatus(HttpServletResponse.SC_FORBIDDEN);
 			return;
 		}
@@ -1397,6 +1397,7 @@ public class LTI13Servlet extends HttpServlet {
 			Map<String, String> defaultRoleMap = SakaiBLTIUtil.convertOutboundRoleMapPropToMap(
 				SakaiBLTIUtil.LTI_OUTBOUND_ROLE_MAP_DEFAULT
 			);
+			log.debug("toolRoleMap={}; propRoleMap={}; defaultRoleMap={}", toolRoleMap, propRoleMap, defaultRoleMap);
 
 			Map<String, String> propLegacyMap = SakaiBLTIUtil.convertLegacyRoleMapPropToMap(
 				ServerConfigurationService.getString(SakaiBLTIUtil.LTI_LEGACY_ROLE_MAP)
@@ -1467,7 +1468,12 @@ public class LTI13Servlet extends HttpServlet {
 
 				JSONArray roles = new JSONArray();
 				if ( StringUtils.isNotBlank(outboundRole) ) {
-					roles.add(outboundRole);
+					for (String roleValue : StringUtils.split(outboundRole, ",")) {
+					    String trimmed = StringUtils.trim(roleValue);
+					    if (StringUtils.isNotBlank(trimmed)) {
+						roles.add(trimmed);
+					    }
+					}
 				} else if (ComponentManager.get(AuthzGroupService.class).isAllowed(ims_user_id, SiteService.SECURE_UPDATE_SITE, "/site/" + site.getId())) {
 					roles.add(LTI13ConstantsUtil.ROLE_INSTRUCTOR);
 				} else {
@@ -1488,9 +1494,12 @@ public class LTI13Servlet extends HttpServlet {
 				*/
 				sakai_ext.put("sakai_role", sakaiRole);
 
+				// TODO: Should we only do this if requested via groups=true ??
 				Collection groups = site.getGroupsWithMember(ims_user_id);
 
+				// https://www.imsglobal.org/spec/lti-gs/v1p0#within-memberships
 				if (groups.size() > 0) {
+					JSONArray group_enrollments = new JSONArray();
 					JSONArray lgm = new JSONArray();
 					for (Iterator i = groups.iterator();i.hasNext();) {
 						Group group = (Group) i.next();
@@ -1498,8 +1507,13 @@ public class LTI13Servlet extends HttpServlet {
 						groupObj.put("id", group.getId());
 						groupObj.put("title", group.getTitle());
 						lgm.add(groupObj);
+
+						JSONObject ltiGroupObj = new JSONObject();
+						ltiGroupObj.put("group_id", group.getId());
+						group_enrollments.add(ltiGroupObj);
 					}
 					sakai_ext.put("sakai_groups", lgm);
+					jo.put("group_enrollments", group_enrollments);
 				}
 
 				jo.put("sakai_ext", sakai_ext);
@@ -1512,8 +1526,12 @@ public class LTI13Servlet extends HttpServlet {
 						response.setContentType(APPLICATION_JSON);
 						out = response.getWriter();
 						out.println("{");
-						out.println(" \"id\" : \"http://TODO.wtf.com/we_eliminated_json_ld_but_forgot_to_remove_this\",");
+						String currentUrl = getOurServerUrl() + LTI13_PATH + "namesandroles/" + signed_placement;
+						out.println(" \"id\" : "+JacksonUtil.toString(currentUrl)+",");
 						out.println(" \"context\" : ");
+						if (log.isDebugEnabled()) {
+						    log.debug("context_obj={}", JacksonUtil.prettyPrint(context_obj));
+						}
 						out.print(JacksonUtil.prettyPrint(context_obj));
 						out.println(",");
 						out.println(" \"members\": [");
@@ -1521,10 +1539,143 @@ public class LTI13Servlet extends HttpServlet {
 						out.println(",");
 				}
 
+				if (log.isDebugEnabled()) {
+				    log.debug("jo={}", JacksonUtil.prettyPrint(jo));
+				}
 				out.print(JacksonUtil.prettyPrint(jo));
 				current++;
 
 			}
+			if ( out != null ) {
+				out.println("");
+				out.println(" ] }");
+			}
+		} finally {
+			SakaiBLTIUtil.popAdvisor();
+		}
+
+	}
+
+	protected void handleGroupService(String site_id, HttpServletRequest request, HttpServletResponse response)
+			throws java.io.IOException {
+
+		String subject = request.getParameter("user_id");
+		String user_id = null;
+		if ( StringUtils.isNotEmpty(subject)) {
+			user_id = SakaiBLTIUtil.parseSubject(subject);
+		}
+
+		log.debug("site_id={} subject={} user_id={}", site_id, subject, user_id);
+
+		int start = NumberUtils.toInt(request.getParameter("start"), 0);
+		int limit = NumberUtils.toInt(request.getParameter("limit"), -1);
+
+		// Load the access token, checking the the secret
+		SakaiAccessToken sat = getSakaiAccessToken(tokenKeyPair.getPublic(), request, response);
+		if (sat == null) {
+			return; // Error already set
+		}
+
+		if (!sat.hasScope(SakaiAccessToken.SCOPE_CONTEXTGROUP_READONLY)) {
+			LTI13Util.return400(response, "Scope contextgroup.readonly not in access token");
+			log.error("Scope contextgroup.readonly not in access token");
+			return;
+		}
+
+		Site site = null;
+		Map<String, Object> tool = null;
+
+		try {
+			site = SiteService.getSite(site_id);
+		} catch (IdUnusedException e) {
+			log.error("No site/page associated with content siteId={}", site_id);
+			LTI13Util.return400(response, "Could not load site associated with content");
+			return;
+		}
+
+		tool = ltiService.getToolDao(sat.tool_id, site.getId());
+		if (tool == null) {
+			log.error("Could not load tool={}", sat.tool_id);
+			LTI13Util.return400(response, "Missing tool");
+			return;
+		}
+
+		// Don't let a tool access groups unless it is placed *somewhere* in this site
+		if ( ! checkToolHasPlacements(sat.tool_id, site_id, response) ) return;
+
+		String pagingstr = (String) site.getProperties().get(PLUS_NRPS_PAGING);
+		int paging = NumberUtils.toInt(pagingstr, -1);
+		if ( paging > 0 && ( limit < 0 || limit > paging ) ) limit = paging;
+
+		PrintWriter out = null;
+
+		Collection<Group> groups = StringUtils.isEmpty(user_id) ?
+			site.getGroups() :
+			site.getGroupsWithMember(user_id);
+
+		SakaiBLTIUtil.pushAdvisor();
+
+		try {
+			boolean success = false;
+
+			// Do we need a Link header
+			// https://www.imsglobal.org/spec/lti-nrps/v2p0#limit-query-parameter
+			// https://www.w3.org/Protocols/9707-link-header.html
+			int group_count = groups.size();
+			if ( start < 0 ) start = 0;
+			if ( limit < 0 ) limit = group_count;
+			int next = start+limit;
+
+			if ( next >= group_count) {
+				log.debug("No Link header start={} limit={} count={} next={}", start, limit, group_count, next);
+			} else {
+				log.debug("Link header start={} limit={} count={} next={}", start, limit, group_count, next);
+				// /imsblis/lti13/namesandroles/context:6
+				String linkHeader = getOurServerUrl() + LTI13_PATH + "groupsservice/" + site_id + "?start=" + next;
+				if ( limit > 0 ) linkHeader += "&limit=" + limit;
+				linkHeader = "<" + linkHeader + ">; rel=\"next\"";
+				log.debug("Link: {}", linkHeader);
+				response.addHeader("Link", linkHeader);
+			}
+
+			boolean first = true;
+			int current = 0;
+			String currentUrl = getOurServerUrl() + LTI13_PATH + "groupsservice/" + site_id;
+
+			response.setContentType(LTI13ConstantsUtil.CONTEXTGROUPCONTAINER_TYPE);
+			out = response.getWriter();
+			out.println("{");
+			out.println(" \"id\" : "+JacksonUtil.toString(currentUrl)+", ");
+			if ( StringUtils.isNotEmpty(subject) ) {
+				out.println(" \"user_id\" : "+JacksonUtil.toString(subject)+", ");
+			}
+			out.println(" \"groups\": [");
+
+			for (Group group : groups) {
+
+				if ( current < start) {
+					current++;
+					continue;
+				}
+				if ( current == next) {
+					log.debug("Limit reached current={} next={} start={} limit={}", current, next, start, limit);
+					break;
+				}
+
+				if ( ! first ) {
+					 out.println(",");
+				}
+				first = false;
+
+				JSONObject groupObj = new JSONObject();
+				groupObj.put("id", group.getId());
+				groupObj.put("name", group.getTitle());
+				groupObj.put("tag", "whatever");
+
+				out.print(JacksonUtil.prettyPrint(groupObj));
+				current++;
+			}
+
 			if ( out != null ) {
 				out.println("");
 				out.println(" ] }");

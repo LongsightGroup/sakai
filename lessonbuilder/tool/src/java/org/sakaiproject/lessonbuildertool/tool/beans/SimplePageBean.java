@@ -1707,6 +1707,8 @@ public class SimplePageBean {
 	public String processResource(int type, boolean isWebSite, boolean isCaption) {
 		if (!canEditPage())
 		    return "permission-failed";
+		if (isWebSite && !securityService.unlock(SimplePage.PERMISSION_LESSONBUILDER_UPDATE, siteService.siteReference(getCurrentSiteId())))
+		    return "permission-failed";
 
 		ToolSession toolSession = sessionManager.getCurrentToolSession();
 		Long itemId = (Long)toolSession.getAttribute(LESSONBUILDER_ITEMID);
@@ -3503,8 +3505,6 @@ public class SimplePageBean {
 					i.setName(selectedObject.getTitle());
 				    }
 
-				    // reset assignment-specific stuff
-				    i.setDescription("");
 				    update(i);
 				}
 			    } else {
@@ -4330,9 +4330,6 @@ public class SimplePageBean {
 					i.setSakaiId(selectedQuiz);
 					i.setName(selectedObject.getTitle());
 				    }
-				    // reset quiz-specific stuff
-				    i.setDescription("");
-
 				    update(i);
 				}
 			    } else { // no, add new item
@@ -5561,7 +5558,7 @@ public class SimplePageBean {
 			    break;
 			case SimplePageItem.ASSESSMENT:
 				entity = quizEntity.getEntity(item.getSakaiId(), this);
-				if (entity == null || entity.notPublished())
+				if (entity == null || !entity.objectExists() || entity.notPublished())
 				return false;
 			    break;
 			case SimplePageItem.FORUM:
@@ -5690,7 +5687,7 @@ public class SimplePageBean {
 				if (!item.getSubrequirement()) {
 					completeCache.put(itemId, true);
 					return true;
-				} else if (submission.getGradeString() != null) {
+				} else if (submission != null && submission.getGradeString() != null) {
 				    // assume that assignments always use string grade. this may change
 					boolean ret = isAssignmentComplete(type, assignment, submission, item.getRequirementText());
 					completeCache.put(itemId, ret);
@@ -6673,6 +6670,12 @@ public class SimplePageBean {
 		// type is HTML. For weird stuff like MS Word files I use the file display code, which
 		// ShowPageProducer figures out how to display type 2 (or default) items 
 		// on the fly, so we don't have to known here what they are.
+
+		SimplePageItem replacedItem = replacefile && itemId != null && itemId != -1 ? findItem(itemId) : null;
+		boolean websiteUpload = isWebsite || (replacedItem != null && "LBWEBSITE".equals(replacedItem.getHtml()));
+		// Check before pushAdvisor(), which grants permissions on student pages.
+		if (websiteUpload && !securityService.unlock(SimplePage.PERMISSION_LESSONBUILDER_UPDATE, siteService.siteReference(getCurrentSiteId())))
+			return;
 
 		SecurityAdvisor advisor = null;
 		try {
@@ -8891,7 +8894,7 @@ public class SimplePageBean {
 			else
 			   rowId = Long.valueOf(fields[0]);
 			if (rowId <= 0L)
-			    rowId = ++max;
+			    rowId = max - rowId;
 			String text = fields[1];
 			simplePageToolDao.addPeerEvalRow(item, rowId, text);
 		}

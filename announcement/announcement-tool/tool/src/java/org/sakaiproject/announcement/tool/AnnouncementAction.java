@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Vector;
 
@@ -83,6 +84,7 @@ import org.sakaiproject.javax.Filter;
 import org.sakaiproject.javax.PagingPosition;
 import org.sakaiproject.message.api.Message;
 import org.sakaiproject.message.api.MessageHeader;
+import org.sakaiproject.message.api.MessageHeaderEdit;
 import org.sakaiproject.site.api.Group;
 import org.sakaiproject.site.api.Site;
 import org.sakaiproject.site.cover.SiteService;
@@ -839,7 +841,8 @@ public class AnnouncementAction extends PagedResourceActionII
 		//Check for MOTD, if yes then is not ok to show permissions button
 		boolean showMerge = !isMotd(channelId) && isOkToShowMergeButton(statusName);
 		boolean showPermissions = !isMotd(channelId) && isOkToShowPermissionsButton(statusName);
-		boolean showOptions = this.isOkToShowOptionsButton(statusName);
+		boolean showOptions = isOkToShowOptionsButton();
+		context.put("showOptionsButton", showOptions);
 
 		ActiveTab activeTab = ActiveTab.LIST;
 		if(statusName != null) switch(statusName) {
@@ -1082,6 +1085,8 @@ public class AnnouncementAction extends PagedResourceActionII
 	 */
 	public String buildOptionsPanelContext(VelocityPortlet portlet, Context context, RunData runData, SessionState state)
 	{
+		context.put("showOptionsButton", isOkToShowOptionsButton());
+
 		// retrieve the state from state object
 		AnnouncementActionState actionState = (AnnouncementActionState) getState(portlet, runData, AnnouncementActionState.class);
 		context.put(CONTEXT_VAR_DISPLAY_OPTIONS, actionState.getDisplayOptions());
@@ -1136,7 +1141,7 @@ public class AnnouncementAction extends PagedResourceActionII
 	/**
 	 * Returns true if it is ok to show the options button in the toolbar.
 	 */
-	private boolean isOkToShowOptionsButton(String statusName)
+	private boolean isOkToShowOptionsButton()
 	{
 		return SiteService.allowUpdateSite(ToolManager.getCurrentPlacement().getContext()) && !isOnWorkspaceTab();
 	}
@@ -2811,6 +2816,8 @@ public class AnnouncementAction extends PagedResourceActionII
 				
 				channel.commitMessage(msg, noti, "org.sakaiproject.announcement.impl.SiteEmailNotificationAnnc");
 
+				setMotdAttachmentsPublic(header, channelId);
+
 				if (!state.getIsNewAnnouncement())
 				{
 					state.setEdit(null);
@@ -2877,7 +2884,25 @@ public class AnnouncementAction extends PagedResourceActionII
 			sstate.setAttribute(STATE_CURRENT_SORT_ASC, state.getCurrentSortAsc());
 		}
 	} // postOrSaveDraft
-	
+
+	/**
+	 * Sets the public visibilty of attachments for MOTD messages,
+	 * the visibilty is based on the messages draft state.
+	 *
+	 * @param messageHeader
+	 * @param channelId
+	 */
+	private void setMotdAttachmentsPublic(MessageHeaderEdit messageHeader, String channelId) {
+		if (messageHeader != null && channelId != null) {
+			List<Reference> attachments = messageHeader.getAttachments();
+			if (attachments != null && isMotd(channelId)) {
+				attachments.stream().map(Reference::getId)
+						.filter(StringUtils::isNotBlank)
+						.forEach(id -> contentHostingService.setPubView(id, !messageHeader.getDraft()));
+			}
+		}
+	}
+
 	/**
 	 * detect string chagne.
 	 * @param startValue

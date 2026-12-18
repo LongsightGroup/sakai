@@ -61,6 +61,7 @@ import org.sakaiproject.time.api.TimeService;
 import org.sakaiproject.tool.api.SessionBindingEvent;
 import org.sakaiproject.tool.api.SessionBindingListener;
 import org.sakaiproject.tool.api.SessionManager;
+import org.sakaiproject.user.api.CommonPasswords;
 import org.sakaiproject.user.api.AuthenticatedUserProvider;
 import org.sakaiproject.user.api.AuthenticationIdUDP;
 import org.sakaiproject.user.api.AuthenticationManager;
@@ -155,7 +156,9 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 	 * @see org.sakaiproject.user.api.UserDirectoryService#validatePassword(java.lang.String, org.sakaiproject.user.api.User)
 	 */
 	public PasswordRating validatePassword(String password, User user) {
-	    // NOTE: all passwords are valid by default
+	    if (CommonPasswords.isBlocked(password)) {
+	        return PasswordRating.FAILED;
+	    }
 	    PasswordRating rating = PasswordRating.PASSED_DEFAULT;
 	    PasswordPolicyProvider ppp = getPasswordPolicy();
 	    if (ppp != null) {
@@ -1517,6 +1520,10 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 
 		// make sure we have an id
 		id = assureUuid(id, eid);
+		if (id != null && id.contains(Entity.SEPARATOR))
+		{
+			throw new UserIdInvalidException("User IDs cannot contain a slash");
+		}
 
 		//eid can't be longer than 255 chars
 		if (eid.length() > 255) 
@@ -1545,7 +1552,8 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 	public User addUser(String id, String eid, String firstName, String lastName, String email, String pw, String type,
 			ResourceProperties properties) throws UserIdInvalidException, UserAlreadyDefinedException, UserPermissionException
 	{
-		// get it added
+		// Reject before reserving the account.
+		CommonPasswords.requireAllowed(pw);
 		UserEdit edit = addUser(id, eid);
 
 		// fill in the fields
@@ -1719,6 +1727,9 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 		try
 		{
 			UserEdit user = (UserEdit)getUserByEid(eid);
+			if (serverConfigurationService().getBoolean("user.password.blocklist.login", false) && CommonPasswords.isBlocked(password)) {
+				return null;
+			}
 			return user.checkPassword(password) ? user : null;
 		} catch (UserNotDefinedException e)
 		{
@@ -1920,21 +1931,11 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 	 */
 	public boolean parseEntityReference(String reference, Reference ref)
 	{
-		// for user access
-		if (reference.startsWith(REFERENCE_ROOT))
+		String prefix = REFERENCE_ROOT + Entity.SEPARATOR;
+		if (reference.equals(REFERENCE_ROOT) || reference.startsWith(prefix))
 		{
-			String id = null;
-
-			// we will get null, service, userId
-			String[] parts = StringUtil.split(reference, Entity.SEPARATOR);
-
-			if (parts.length > 2)
-			{
-				id = parts[2];
-			}
-
+			String id = reference.length() > prefix.length() ? reference.substring(prefix.length()) : null;
 			ref.set(APPLICATION_ID, null, id, null, null);
-
 			return true;
 		}
 
@@ -2888,7 +2889,7 @@ public abstract class BaseUserDirectoryService implements UserDirectoryService, 
 				// else encode the new one
 				else
 				{
-					// encode this password
+					CommonPasswords.requireAllowed(pw);
 					String encoded = m_pwdService.encrypt(pw);
 					m_pw = encoded;
 				}

@@ -1,0 +1,175 @@
+# This workflow deploys Sakai to Tomcat and runs browser E2E tests.
+
+name: Playwright E2E Browser Tests
+
+on:
+  pull_request:
+    branches: [23.x-hardened]
+  push:
+    branches: [23.x-hardened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: playwright-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sakai-deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NIGHTLY_CONFIG_REF: 8f13ad428a22e1af3a2ecefc40d65e7954bd9749
+      MAVEN_ARGS: >-
+        -Dmaven.compiler.showWarnings=false
+        -Dorg.slf4j.simpleLogger.log.org.apache.maven.plugin.compiler=error
+      JAVA_OPTS: "-Dhttp.agent=Sakai -Xms2512m -Xmx2512m -Dsakai.cookieName=SAKAIID -Dsakai.demo=true"
+      PLAYWRIGHT_BROWSER: "chromium"
+      TOMCAT_VERSION: "9.0.125"
+      SAKAI_FATAL_ERRORS: 'BeanCreationException|NoClassDefFoundError|NoSuchMethodError|ServiceConfigurationError|ExceptionInInitializerError|listeners failed to start|Context \[.*\] startup failed|Error deploying web application|Exception sending context initialized event'
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: JDK 11
+        uses: actions/setup-java@v6.3.0
+        with:
+          java-version: 11
+          distribution: temurin
+          cache: maven
+          # GitHub-hosted runners share egress that Maven Central rate-limits.
+          # Mirror only Central so other repositories keep their own URLs.
+          mvn-mirrors: google-maven-central:https://maven-central.storage-download.googleapis.com/maven2/:central
+
+      - name: Check runner Maven
+        run: mvn --version
+
+      - name: Node 22
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22.24.0
+
+      - name: Resolve Playwright Java version
+        id: playwright-version
+        shell: bash
+        run: |
+          PLAYWRIGHT_VERSION=$(mvn -B -ntp -q -Pe2e -pl e2e-tests help:evaluate -Dexpression=playwright.version -DforceStdout | tail -n1)
+          echo "value=$PLAYWRIGHT_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Tomcat distribution
+        id: cache-tomcat
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: .cache/tomcat
+          key: ${{ runner.os }}-tomcat-${{ env.TOMCAT_VERSION }}
+
+      - name: Download Tomcat distribution
+        if: steps.cache-tomcat.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .cache/tomcat
+          curl -fSL --retry 3 -o ".cache/tomcat/apache-tomcat-$TOMCAT_VERSION.tar.gz" \
+            "https://archive.apache.org/dist/tomcat/tomcat-9/v$TOMCAT_VERSION/bin/apache-tomcat-$TOMCAT_VERSION.tar.gz"
+
+      - name: Save Tomcat distribution cache
+        if: steps.cache-tomcat.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: .cache/tomcat
+          key: ${{ steps.cache-tomcat.outputs.cache-primary-key }}
+
+      - name: Build with Maven
+        env:
+          MAVEN_OPTS: -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=WARN -Dorg.slf4j.simpleLogger.showDateTime=true -Djava.awt.headless=true -Dmaven.wagon.http.retryHandler.count=2 -Dmaven.wagon.http.pool=true
+        run: |
+          sudo systemctl start mysql.service
+          echo "127.0.0.1 repository.dev.java.net" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 maven-repository.dev.java.net" | sudo tee -a /etc/hosts
+          echo "127.0.0.1 maven2-repository.dev.java.net" | sudo tee -a /etc/hosts
+          export TOMCAT_DIR=$PWD/tomcat
+          mkdir "$TOMCAT_DIR"
+          cd "$TOMCAT_DIR"
+          tar --strip-components=1 -xzf "../.cache/tomcat/apache-tomcat-$TOMCAT_VERSION.tar.gz"
+          mkdir -p sakai
+          NIGHTLY_CONFIG_URL=https://raw.githubusercontent.com/sakaiproject/nightly-config/$NIGHTLY_CONFIG_REF
+          curl --fail --silent --show-error --location --retry 3 --parallel \
+            --output bin/setenv.sh "$NIGHTLY_CONFIG_URL/setenv.sh" \
+            --output conf/context.xml "$NIGHTLY_CONFIG_URL/context.xml" \
+            --output conf/catalina.properties "$NIGHTLY_CONFIG_URL/catalina.properties"
+          cp ../e2e-tests/ci/sakai.properties sakai/sakai.properties
+          mysql -u root -proot -e "create database sakai"
+          cd ..
+          mvn -B -ntp -V -Dmaven.test.skip=true -Denforcer.skip -Dmaven.source.skip install sakai:deploy-exploded -Dmaven.tomcat.home="$TOMCAT_DIR"
+
+      - name: Start Tomcat
+        id: start-tomcat
+        run: bash tomcat/bin/catalina.sh start
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-java-${{ steps.playwright-version.outputs.value }}-chromium-shell
+
+      - name: Install Chromium and system dependencies
+        run: npx --yes playwright@${{ steps.playwright-version.outputs.value }} install --with-deps chromium --only-shell
+
+      - name: Wait for Sakai
+        id: wait-for-sakai
+        run: |
+          for _ in {1..180}; do
+            if grep -nE "$SAKAI_FATAL_ERRORS" tomcat/logs/*; then
+              echo "::error::Fatal Sakai startup error; see Tomcat logs."
+              exit 1
+            fi
+            if ! kill -0 "$(cat tomcat/sakai.pid)" 2>/dev/null; then
+              echo "::error::Tomcat exited before Sakai became ready."
+              exit 1
+            fi
+            if grep -q "Server startup in" tomcat/logs/catalina.out \
+              && curl -fsS --connect-timeout 3 --max-time 5 http://localhost:8080/portal/ > /dev/null; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Sakai did not become ready in time."
+          tail -n 80 tomcat/logs/catalina.out
+          exit 1
+
+      - name: Run Playwright Java tests
+        id: playwright-tests
+        env:
+          # Browser setup above installs the Chromium headless shell required by CI.
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+          # Match Sakai's serverUrl so redirects preserve the browser's session cookie.
+          PLAYWRIGHT_BASE_URL: http://localhost:8080
+        run: |
+          set -o pipefail
+          mkdir -p e2e-tests/target
+          mvn -B -ntp -V -Pe2e -pl e2e-tests -DfailIfNoTests=true test 2>&1 | tee e2e-tests/target/playwright-java-run.log
+
+      - name: Check Sakai server after tests
+        id: server-check
+        if: always() && (steps.start-tomcat.outcome == 'success' || steps.start-tomcat.outcome == 'failure')
+        run: |
+          if grep -nE "$SAKAI_FATAL_ERRORS" tomcat/logs/*; then
+            echo "::error::Fatal Sakai server error; see Tomcat logs."
+            exit 1
+          fi
+          if ! kill -0 "$(cat tomcat/sakai.pid)" 2>/dev/null; then
+            echo "::error::Tomcat is no longer running."
+            exit 1
+          fi
+
+      - name: Upload Playwright reports, traces and Tomcat logs
+        if: failure()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: playwright-23x-failure
+          path: |
+            e2e-tests/target/surefire-reports/
+            e2e-tests/target/playwright-artifacts/
+            e2e-tests/target/playwright-java-run.log
+            tomcat/logs/
+          retention-days: 5

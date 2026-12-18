@@ -594,6 +594,16 @@ public class RubricsServiceTests extends AbstractTransactionalJUnit4SpringContex
     }
 
     @Test
+    public void anonymousUserCannotSaveEvaluation() {
+
+        switchToUser1();
+        when(sessionManager.getCurrentSessionUserId()).thenReturn(null);
+        EvaluationTransferBean evaluation = new EvaluationTransferBean();
+        evaluation.setEvaluatedItemOwnerType(EvaluatedItemOwnerType.USER);
+        assertThrows(SecurityException.class, () -> rubricsService.saveEvaluation(evaluation, siteId));
+    }
+
+    @Test
     public void saveEvaluation() {
 
         switchToInstructor();

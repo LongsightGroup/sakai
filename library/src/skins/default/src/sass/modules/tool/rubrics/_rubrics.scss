@@ -251,6 +251,7 @@
                     margin: 0 !important;
                     span {
                         pointer-events: none;
+                        color: var(--sakai-text-color-2);
                     }
                 }
             }
@@ -460,6 +461,12 @@ sakai-rubric-grading {
     .rubric-totals {
         margin: 10px 0px 10px 0px;
     }
+}
+
+sakai-rubric-student-comment button.btn:disabled {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
 }
 
 sakai-rubric-grading-comment,

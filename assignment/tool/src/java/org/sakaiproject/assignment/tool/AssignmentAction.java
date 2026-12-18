@@ -17,6 +17,7 @@ package org.sakaiproject.assignment.tool;
 
 import static org.sakaiproject.assignment.api.AssignmentConstants.*;
 import static org.sakaiproject.assignment.api.AssignmentServiceConstants.*;
+import static org.sakaiproject.assignment.tool.AssignmentSupplementItemForm.*;
 
 import org.sakaiproject.calendar.api.CalendarConstants;
 
@@ -78,7 +79,6 @@ import java.util.UUID;
 import java.util.SortedSet;
 import java.util.concurrent.ConcurrentSkipListSet;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -135,6 +135,7 @@ import org.sakaiproject.authz.api.Role;
 import org.sakaiproject.authz.api.SecurityAdvisor;
 import org.sakaiproject.authz.api.SecurityService;
 import org.tsugi.basiclti.BasicLTIUtil;
+import org.tsugi.lti13.LTICustomVars;
 import org.tsugi.lti13.DeepLinkResponse;
 import org.sakaiproject.calendar.api.Calendar;
 import org.sakaiproject.calendar.api.CalendarEvent;
@@ -995,39 +996,6 @@ public class AssignmentAction extends PagedResourceActionII {
     private static final String VIEW_SUBMISSION_SEARCH = "view_submission_search";
     // search string for assignment list
     private static final String SEARCH_ASSIGNMENTS = "searchString";
-    /******** Model Answer ************/
-    private static final String MODELANSWER = "modelAnswer";
-    private static final String MODELANSWER_TEXT = "modelAnswer.text";
-    private static final String MODELANSWER_SHOWTO = "modelAnswer.showTo";
-    private static final String MODELANSWER_ATTACHMENTS = "modelanswer_attachments";
-    private static final String MODELANSWER_TO_DELETE = "modelanswer.toDelete";
-    /******** Note ***********/
-    private static final String NOTE = "note";
-    private static final String NOTE_TEXT = "note.text";
-    private static final String NOTE_SHAREWITH = "note.shareWith";
-    private static final String NOTE_TO_DELETE = "note.toDelete";
-    /******** AllPurpose *******/
-    private static final String ALLPURPOSE = "allPurpose";
-    private static final String ALLPURPOSE_TITLE = "allPurpose.title";
-    private static final String ALLPURPOSE_TEXT = "allPurpose.text";
-    private static final String ALLPURPOSE_HIDE = "allPurpose.hide";
-    private static final String ALLPURPOSE_SHOW_FROM = "allPurpose.show.from";
-    private static final String ALLPURPOSE_SHOW_TO = "allPurpose.show.to";
-    private static final String ALLPURPOSE_RELEASE_DATE = "allPurpose.releaseDate";
-    private static final String ALLPURPOSE_RETRACT_DATE = "allPurpose.retractDate";
-    private static final String ALLPURPOSE_ACCESS = "allPurpose.access";
-    private static final String ALLPURPOSE_ATTACHMENTS = "allPurpose_attachments";
-    private static final String ALLPURPOSE_RELEASE_YEAR = "all_purpose_release_year";
-    private static final String ALLPURPOSE_RELEASE_MONTH = "all_purpose_release_month";
-    private static final String ALLPURPOSE_RELEASE_DAY = "all_purpose_release_day";
-    private static final String ALLPURPOSE_RELEASE_HOUR = "all_purpose_release_hour";
-    private static final String ALLPURPOSE_RELEASE_MIN = "all_purpose_release_min";
-    private static final String ALLPURPOSE_RETRACT_YEAR = "all_purpose_retract_year";
-    private static final String ALLPURPOSE_RETRACT_MONTH = "all_purpose_retract_month";
-    private static final String ALLPURPOSE_RETRACT_DAY = "all_purpose_retract_day";
-    private static final String ALLPURPOSE_RETRACT_HOUR = "all_purpose_retract_hour";
-    private static final String ALLPURPOSE_RETRACT_MIN = "all_purpose_retract_min";
-    private static final String ALLPURPOSE_TO_DELETE = "allPurpose.toDelete";
     private static final String RETURNED_FEEDBACK = "feedback_returned_to_selected_users";
     private static final String OW_FEEDBACK = "feedback_overwritten";
     private static final String SAVED_FEEDBACK = "feedback_saved";
@@ -1607,6 +1575,34 @@ public class AssignmentAction extends PagedResourceActionII {
         return null;
     }
 
+    private void clearContentReviewContext(Context context) {
+        if (context == null) {
+            return;
+        }
+        context.put("plagiarismNote", null);
+        context.put("plagiarismFileTypes", null);
+        context.put("plagiarismProviderInfo", null);
+        context.put("plagiarismStudentPreview", null);
+        context.put("plagiarismEULALink", null);
+        context.put("name_plagiarism_eula_agreement", null);
+        context.put("value_plagiarism_eula_agreement", null);
+        context.put("name_check_plagiarism_eula_agreement", null);
+    }
+
+    private void clearContentReviewSubmissionState(SessionState state) {
+        if (state == null) {
+            return;
+        }
+        state.removeAttribute("plagiarismNote");
+        state.removeAttribute("plagiarismFileTypes");
+        state.removeAttribute("plagiarismProviderInfo");
+        state.removeAttribute("plagiarismStudentPreview");
+        state.removeAttribute("plagiarismEULALink");
+        state.removeAttribute("eulaServiceLink");
+        state.removeAttribute(AssignmentConstants.SUBMISSION_REVIEW_SERVICE_EULA_AGREEMENT);
+        state.removeAttribute(AssignmentConstants.SUBMISSION_REVIEW_CHECK_SERVICE_EULA_AGREEMENT);
+    }
+
     /**
      * build the student view of showing an assignment submission
      */
@@ -1623,6 +1619,7 @@ public class AssignmentAction extends PagedResourceActionII {
         }
         String contextString = (String) state.getAttribute(STATE_CONTEXT_STRING);
         context.put("context", contextString);
+        clearContentReviewContext(context);
         context.put("NamePropSubmissionScaledPreviousGrades", ResourceProperties.PROP_SUBMISSION_SCALED_PREVIOUS_GRADES);
         context.put("showUserId", serverConfigurationService.getBoolean("assignment.users.ids.show", true));
 
@@ -1630,6 +1627,9 @@ public class AssignmentAction extends PagedResourceActionII {
         log.debug(this + " BUILD SUBMISSION FORM WITH USER " + user.getId() + " NAME " + user.getDisplayName());
         String currentAssignmentReference = (String) state.getAttribute(VIEW_SUBMISSION_ASSIGNMENT_REFERENCE);
         Assignment assignment = getAssignment(currentAssignmentReference, "build_student_view_submission_context", state);
+        if (assignment == null || !assignment.getContentReview()) {
+            clearContentReviewSubmissionState(state);
+        }
         AssignmentSubmission s = null;
         boolean newAttachments = false;
         boolean isAnyRegTimeSheet = false;
@@ -1849,8 +1849,7 @@ public class AssignmentAction extends PagedResourceActionII {
         context.put("name_ASSIGNMENT_INPUT_ADD_TIME_SPENT", ResourceProperties.ASSIGNMENT_INPUT_ADD_TIME_SPENT);
         context.put("value_ASSIGNMENT_INPUT_ADD_TIME_SPENT", state.getAttribute(ResourceProperties.ASSIGNMENT_INPUT_ADD_TIME_SPENT));
 
-        // SAK-21525 - Groups were not being queried for authz
-        boolean allowSubmit = assignmentService.allowAddSubmissionCheckGroups(assignment);
+        boolean allowSubmit = assignmentService.canSubmit(assignment);
         if (!allowSubmit) {
             addAlert(state, rb.getString("not_allowed_to_submit"));
         }
@@ -1909,6 +1908,16 @@ public class AssignmentAction extends PagedResourceActionII {
                 context.put("value_ContentLaunchURL", content_launch);
                 context.put("placement", "assignment_launch_"+contentKey);
 
+                // Figure out if this is a submission in context of a group - there
+                // should only be one group for the current user
+                String courseGroupId = null;
+                try {
+                    courseGroupId = assignment.getIsGroup() ?
+                        assignmentService.getSubmission(assignment.getId(), user.getId()).getGroupId() : null;
+                } catch(PermissionException e) {
+                    courseGroupId = null;
+                }
+
                 // Copy title, description, and dates from Assignment to content if mis-match
                 int protect = SakaiBLTIUtil.getInt(content.get(LTIService.LTI_PROTECT));
                 String assignmentTitle = StringUtils.trimToEmpty(assignment.getTitle());
@@ -1951,10 +1960,13 @@ public class AssignmentAction extends PagedResourceActionII {
                     // SAK-43709 - Prior to Sakai-21 - also copy these in the settings area
                     content_json.put(LTIService.LTI_DESCRIPTION, assignmentDesc);
                     content_json.put(LTIService.LTI_PROTECT, new Integer(1));
+
+                    // Copy assignment specific custom parameter substitutions to pass into SakaiBLTIUtil
                     content_json.put(DeepLinkResponse.RESOURCELINK_AVAILABLE_STARTDATETIME, assignmentVisibleDate);
                     content_json.put(DeepLinkResponse.RESOURCELINK_SUBMISSION_STARTDATETIME, assignmentOpenDate);
                     content_json.put(DeepLinkResponse.RESOURCELINK_AVAILABLE_ENDDATETIME, assignmentDueDate);
                     content_json.put(DeepLinkResponse.RESOURCELINK_SUBMISSION_ENDDATETIME, assignmentCloseDate);
+                    content_json.put(LTICustomVars.COURSEGROUP_ID, courseGroupId);
                     updates.put(LTIService.LTI_SETTINGS, content_json.toString());
 
                     // This uses the Dao access since 99% of the time we are launching as a student
@@ -2344,8 +2356,12 @@ public class AssignmentAction extends PagedResourceActionII {
 
         User user = (User) state.getAttribute(STATE_USER);
         String aReference = (String) state.getAttribute(VIEW_SUBMISSION_ASSIGNMENT_REFERENCE);
+        clearContentReviewContext(context);
 
         Assignment assignment = getAssignment(aReference, "build_student_confirm_submission_context", state);
+        if (assignment == null || !assignment.getContentReview()) {
+            clearContentReviewSubmissionState(state);
+        }
         if (assignment != null) {
             context.put("assignment", assignment);
             context.put("assignmentReference", AssignmentReferenceReckoner.reckoner().assignment(assignment).reckon().getReference());
@@ -2440,8 +2456,12 @@ public class AssignmentAction extends PagedResourceActionII {
     protected String build_student_preview_submission_context(VelocityPortlet portlet, Context context, RunData data, SessionState state) {
         User user = (User) state.getAttribute(STATE_USER);
         String aReference = (String) state.getAttribute(PREVIEW_SUBMISSION_ASSIGNMENT_REFERENCE);
+        clearContentReviewContext(context);
 
         Assignment assignment = getAssignment(aReference, "build_student_preview_submission_context", state);
+        if (assignment == null || !assignment.getContentReview()) {
+            clearContentReviewSubmissionState(state);
+        }
         if (assignment != null) {
             context.put("assignment", assignment);
             context.put("assignmentReference", AssignmentReferenceReckoner.reckoner().assignment(assignment).reckon().getReference());
@@ -3143,12 +3163,16 @@ public class AssignmentAction extends PagedResourceActionII {
 
         Integer scaleFactor;
         Boolean anonGrading;
+        // Preserve the user's selection from state if present (e.g., when the form
+        // is re-rendered after validation alerts like past-due warning). Otherwise
+        // fall back to the assignment's stored value (when editing) or default.
+        Boolean anonFromState = (Boolean) state.getAttribute(NEW_ASSIGNMENT_CHECK_ANONYMOUS_GRADING);
         if (a != null) {
             scaleFactor = a.getScaleFactor() != null ? a.getScaleFactor() : assignmentService.getScaleFactor();
-            anonGrading = assignmentService.assignmentUsesAnonymousGrading(a);
+            anonGrading = anonFromState != null ? anonFromState : assignmentService.assignmentUsesAnonymousGrading(a);
         } else {
             scaleFactor = assignmentService.getScaleFactor();
-            anonGrading = (Boolean) state.getAttribute(NEW_ASSIGNMENT_CHECK_ANONYMOUS_GRADING);
+            anonGrading = anonFromState;
         }
 
         Assignment.GradeType gradeType = Assignment.GradeType.values()[(Integer) state.getAttribute(NEW_ASSIGNMENT_GRADE_TYPE)];
@@ -3826,8 +3850,8 @@ public class AssignmentAction extends PagedResourceActionII {
                 Assignment a = assignment.get();
                 setScoringAgentProperties(context, a, s, true);
 
-                // try to put in grade overrides
-                if (a.getIsGroup()) {
+                // try to put in grade overrides (not applicable when anonymous grading is enabled)
+                if (AssignmentToolUtils.allowGroupOverrides(a, assignmentService)) {
                     context.put("groupRef", "/site/" + a.getContext() + "/group/" + s.getGroupId());
                     Map<String, Object> grades = new HashMap<>();
                     for (String userId : users.keySet()) {
@@ -4760,22 +4784,21 @@ public class AssignmentAction extends PagedResourceActionII {
                 context.put("reviewersMap", reviewersMap);
             }
 
-            // try to put in grade overrides
-            if (assignment.getIsGroup()) {
-                Map<String, Object> ugrades = new HashMap<>();
-                Map<String, String> p = assignment.getProperties();
+            // try to put in grade overrides for list context (not when anonymous grading)
+            if (AssignmentToolUtils.allowGroupOverrides(assignment, assignmentService)) {
+                Map<String, Object> userGrades = new HashMap<>();
                 for (SubmitterSubmission ss : userSubmissions) {
                     if (ss != null && ss.getSubmission() != null) {
                         List<String> users = ss.getSubmission().getSubmitters().stream().map(AssignmentSubmissionSubmitter::getSubmitter).collect(Collectors.toList());
                         for (String user : users) {
                             String agrade = assignmentService.getGradeForSubmitter(ss.getSubmission(), user);
                             if (agrade != null) {
-                                ugrades.put(user, agrade);
+                                userGrades.put(user, agrade);
                             }
                         }
                     }
                 }
-                context.put("value_grades", ugrades);
+                context.put("value_grades", userGrades);
 
                 rangeAndGroups.buildInstructorGradeAssignmentContext(state, context, assignment);
             }
@@ -5427,13 +5450,6 @@ public class AssignmentAction extends PagedResourceActionII {
         state.setAttribute(RESET_TABLE_STATE, false);
 
         String contextString = (String) state.getAttribute(STATE_CONTEXT_STRING);
-        Site site;
-        try {
-            site = siteService.getSite(contextString);
-        } catch (IdUnusedException e) {
-            throw new IllegalStateException("Can not build context for invalid site with id [" + contextString + "]");
-        }
-
         initViewSubmissionListOption(state);
         String allOrOneGroup = (String) state.getAttribute(VIEW_SUBMISSION_LIST_OPTION);
         Boolean searchFilterOnly = (state.getAttribute(SUBMISSIONS_SEARCH_ONLY) != null && ((Boolean) state.getAttribute(SUBMISSIONS_SEARCH_ONLY)) ? Boolean.TRUE : Boolean.FALSE);
@@ -5457,36 +5473,19 @@ public class AssignmentAction extends PagedResourceActionII {
         }
         context.put("hasAtLeastOneAnonAssignment", hasAtLeastOneAnonAssigment);
 
-        List<String> nonSubmitterPermissions = serverConfigurationService.getStringList(AssignmentConstants.SAK_PROP_NON_SUBMITTER_PERMISSIONS,
-                AssignmentConstants.SAK_PROP_NON_SUBMITTER_PERMISSIONS_DEFAULT);
-
-        Predicate<String> isNonSubmitter = (userId) -> nonSubmitterPermissions.stream()
-                .filter(permission -> securityService.unlock(userId, permission, site.getReference()))
-                .findAny()
-                .isEmpty();
-
-        AuthzGroup groupSelection = StringUtils.isBlank(allOrOneGroup) || AssignmentConstants.ALL.equals(allOrOneGroup)
-                ? site
-                : site.getGroup(allOrOneGroup);
-
-        Map<String, User> studentMembers = groupSelection.getUsers().stream()
-                    .filter(isNonSubmitter)
-                    .map(userDirectoryService::getOptionalUser)
-                    .flatMap(Optional::stream)
-                    .collect(Collectors.toMap(User::getId, Function.identity()));
-
-        Comparator<Assignment> assignmentComparator = new AssignmentComparator(state, SORTED_BY_DEFAULT, Boolean.TRUE.toString());
+        Map<User, List<Assignment>> assignmentsByStudent = assignmentService.getAssignmentsByStudent(contextString, allOrOneGroup);
+        Map<String, User> studentMembers = assignmentsByStudent.keySet().stream()
+                .collect(Collectors.toMap(User::getId, Function.identity()));
 
         Map<User, Iterator<Assignment>> showStudentAssignments = new HashMap<>();
         Set<String> expandedStudents = (Set<String>) state.getAttribute(STUDENT_LIST_SHOW_TABLE);
         if (expandedStudents != null) {
             context.put("studentListShowSet", expandedStudents);
             for (String userId : expandedStudents) {
-                Set<Assignment> userSubmittableAssignments = assignments.stream()
-                        .filter(Predicate.not(assignmentService::assignmentUsesAnonymousGrading))
-                        .collect(Collectors.toSet());
-
-                showStudentAssignments.put(studentMembers.get(userId), userSubmittableAssignments.iterator());
+                User student = studentMembers.get(userId);
+                if (student != null) {
+                    showStudentAssignments.put(student, assignmentsByStudent.get(student).iterator());
+                }
             }
         }
 
@@ -5496,7 +5495,7 @@ public class AssignmentAction extends PagedResourceActionII {
         context.put("viewGroup", state.getAttribute(VIEW_SUBMISSION_LIST_OPTION));
         context.put("searchString", state.getAttribute(VIEW_SUBMISSION_SEARCH) != null ? state.getAttribute(VIEW_SUBMISSION_SEARCH) : "");
         context.put("showSubmissionByFilterSearchOnly", state.getAttribute(SUBMISSIONS_SEARCH_ONLY) != null ? (Boolean) state.getAttribute(SUBMISSIONS_SEARCH_ONLY) : Boolean.FALSE);
-        Collection groups = getAllGroupsInSite(contextString);
+        Collection<Group> groups = getCurrentUserGroupsInSite(contextString);
         context.put("groups", new SortedIterator(groups.iterator(), new AssignmentComparator(state, SORTED_BY_GROUP_TITLE, Boolean.TRUE.toString())));
 
 
@@ -6183,6 +6182,7 @@ public class AssignmentAction extends PagedResourceActionII {
 
         // reset the view assignment
         state.setAttribute(VIEW_ASSIGNMENT_ID, "");
+        clearContentReviewSubmissionState(state);
 
         String fromView = (String) state.getAttribute(FROM_VIEW);
         if (MODE_INSTRUCTOR_VIEW_STUDENTS_ASSIGNMENT.equals(fromView)) {
@@ -6774,6 +6774,9 @@ public class AssignmentAction extends PagedResourceActionII {
                         setResubmissionProperties(a, submission);
                     }
 
+                    // Preserve the student submission time before replacing it with the resubmission time below.
+                    Instant previousSubmissionDate = submission.getDateSubmitted();
+
                     // update submission info after resubmission which prevents updating resubmission count for the first submission
                     submission.setUserSubmission(true);
                     submission.setSubmittedText(text);
@@ -6845,8 +6848,11 @@ public class AssignmentAction extends PagedResourceActionII {
                     // following involves content, not grading, so always do on resubmit, not just if graded
                     if (StringUtils.isNotBlank(submission.getFeedbackText())) {
                         // keep the history of assignment feed back text
+                        String prevSubmittedDate = previousSubmissionDate == null
+                                ? prevGradedDate
+                                : userTimeService.dateTimeFormat(previousSubmissionDate, FormatStyle.LONG, FormatStyle.LONG);
                         String feedbackTextHistory = StringUtils.trimToEmpty(properties.get(ResourceProperties.PROP_SUBMISSION_PREVIOUS_FEEDBACK_TEXT));
-                        feedbackTextHistory = "<h4>" + prevGradedDate + "</h4>" + "<div style=\"margin:0;padding:0\">" + submission.getFeedbackText() + "</div>" + feedbackTextHistory;
+                        feedbackTextHistory = "<h4>" + prevSubmittedDate + "</h4>" + "<div style=\"margin:0;padding:0\">" + submission.getFeedbackText() + "</div>" + feedbackTextHistory;
                         properties.put(ResourceProperties.PROP_SUBMISSION_PREVIOUS_FEEDBACK_TEXT, feedbackTextHistory);
                     }
 
@@ -7928,10 +7934,6 @@ public class AssignmentAction extends PagedResourceActionII {
             state.setAttribute(MODELANSWER, Boolean.TRUE);
 
             if (validify && !"true".equalsIgnoreCase(modelAnswer_to_delete)) {
-                // show alert when there is no model answer input
-                if (modelAnswer_text == null) {
-                    addAlert(state, rb.getString("modelAnswer.alert.modelAnswer"));
-                }
                 // show alert when user didn't select show-to option
                 if ("0".equals(modelAnswer_showto)) {
                     addAlert(state, rb.getString("modelAnswer.alert.showto"));
@@ -8004,46 +8006,20 @@ public class AssignmentAction extends PagedResourceActionII {
             state.removeAttribute(ALLPURPOSE_SHOW_TO);
         }
 
-        String siteId = (String) state.getAttribute(STATE_CONTEXT_STRING);
-        List<String> accessList = new ArrayList<String>();
-        try {
-            AuthzGroup realm = authzGroupService.getAuthzGroup(siteService.siteReference(siteId));
-            Set<Role> roles = realm.getRoles();
-            for (Iterator iRoles = roles.iterator(); iRoles.hasNext(); ) {
-                // iterator through roles first
-                Role role = (Role) iRoles.next();
-                if (params.getString("allPurpose_" + role.getId()) != null) {
-                    accessList.add(role.getId());
-                } else {
-                    // if the role is not selected, iterate through the users with this role
-                    Set userIds = realm.getUsersHasRole(role.getId());
-                    for (Iterator iUserIds = userIds.iterator(); iUserIds.hasNext(); ) {
-                        String userId = (String) iUserIds.next();
-                        if (params.getString("allPurpose_" + userId) != null) {
-                            accessList.add(userId);
-                        }
-                    }
-                }
+        List<String> accessList = new ArrayList<>();
+        params.getNames().forEachRemaining(name -> {
+            if (name.startsWith("allPurpose_") && !"allPurpose_to_delete".equals(name)) {
+                accessList.add(name.substring("allPurpose_".length()));
             }
-        } catch (Exception e) {
-            log.warn(this + ":setNewAssignmentParameters" + e.toString() + "error finding authzGroup for = " + siteId);
-        }
+        });
         state.setAttribute(ALLPURPOSE_ACCESS, accessList);
 
-        if (allPurposeTitle != null || allPurposeText != null || (accessList != null && !accessList.isEmpty()) || state.getAttribute(ALLPURPOSE_ATTACHMENTS) != null) {
+        if (allPurposeTitle != null || allPurposeText != null || !accessList.isEmpty() || state.getAttribute(ALLPURPOSE_ATTACHMENTS) != null) {
             // there is allpupose item input
             state.setAttribute(ALLPURPOSE, Boolean.TRUE);
 
             if (validify && !"true".equalsIgnoreCase(allPurpose_to_delete)) {
-                if (allPurposeTitle == null) {
-                    // missing title
-                    addAlert(state, rb.getString("allPurpose.alert.title"));
-                }
-                if (allPurposeText == null) {
-                    // missing text
-                    addAlert(state, rb.getString("allPurpose.alert.text"));
-                }
-                if (accessList == null || accessList.isEmpty()) {
+                if (accessList.isEmpty()) {
                     // missing access choice
                     addAlert(state, rb.getString("allPurpose.alert.access"));
                 }
@@ -8628,7 +8604,9 @@ public class AssignmentAction extends PagedResourceActionII {
                 } //if
 
                 // save supplement item information
-                saveAssignmentSupplementItem(state, params, siteId, a);
+                boolean allPurposeAccessLookupFailed = AssignmentSupplementItemForm.save(state, a.getId(), siteId,
+                        userDirectoryService.getCurrentUser().getId(),
+                        userTimeService.getLocalTimeZone().toZoneId(), assignmentSupplementItemService);
 
                 // set default sorting
                 setDefaultSort(state);
@@ -8710,6 +8688,9 @@ public class AssignmentAction extends PagedResourceActionII {
                         }
                     }
                 }
+                if (allPurposeAccessLookupFailed) {
+                    addAlert(state, rb.getString("allPurpose.alert.accessUpdateFailed"));
+                }
             }
 
             if ((newAssignment && !a.getDraft()) || (!a.getDraft() && !newAssignment)) {
@@ -8723,165 +8704,6 @@ public class AssignmentAction extends PagedResourceActionII {
                 }
             }
         }
-    }
-
-    /**
-     * supplement item related information
-     *
-     * @param state
-     * @param params
-     * @param siteId
-     * @param assignment
-     */
-    private void saveAssignmentSupplementItem(SessionState state,
-                                              ParameterParser params, String siteId, Assignment assignment) {
-        // assignment supplement items
-        String aId = assignment.getId();
-        //model answer
-        if (state.getAttribute(MODELANSWER_TO_DELETE) != null && "true".equals((String) state.getAttribute(MODELANSWER_TO_DELETE))) {
-            // to delete the model answer
-            AssignmentModelAnswerItem mAnswer = assignmentSupplementItemService.getModelAnswer(aId);
-            if (mAnswer != null) {
-                assignmentSupplementItemService.cleanAttachment(mAnswer);
-                mAnswer.setAttachmentSet(new HashSet<>());
-                assignmentSupplementItemService.removeModelAnswer(mAnswer);
-            }
-        } else if (state.getAttribute(MODELANSWER_TEXT) != null) {
-            // edit/add model answer
-            AssignmentModelAnswerItem mAnswer = assignmentSupplementItemService.getModelAnswer(aId);
-            if (mAnswer == null) {
-                mAnswer = assignmentSupplementItemService.newModelAnswer();
-                mAnswer.setAssignmentId(aId);
-                assignmentSupplementItemService.saveModelAnswer(mAnswer);
-            }
-            mAnswer.setText((String) state.getAttribute(MODELANSWER_TEXT));
-            mAnswer.setShowTo(state.getAttribute(MODELANSWER_SHOWTO) != null ? Integer.parseInt((String) state.getAttribute(MODELANSWER_SHOWTO)) : 0);
-            mAnswer.setAttachmentSet(getAssignmentSupplementItemAttachment(state, mAnswer, MODELANSWER_ATTACHMENTS));
-            assignmentSupplementItemService.saveModelAnswer(mAnswer);
-        }
-        // note
-        if (state.getAttribute(NOTE_TO_DELETE) != null && "true".equals((String) state.getAttribute(NOTE_TO_DELETE))) {
-            // to remove note item
-            AssignmentNoteItem nNote = assignmentSupplementItemService.getNoteItem(aId);
-            if (nNote != null)
-                assignmentSupplementItemService.removeNoteItem(nNote);
-        } else if (state.getAttribute(NOTE_TEXT) != null) {
-            // edit/add private note
-            AssignmentNoteItem nNote = assignmentSupplementItemService.getNoteItem(aId);
-            if (nNote == null)
-                nNote = assignmentSupplementItemService.newNoteItem();
-            nNote.setAssignmentId(assignment.getId());
-            nNote.setNote((String) state.getAttribute(NOTE_TEXT));
-            nNote.setShareWith(state.getAttribute(NOTE_SHAREWITH) != null ? Integer.parseInt((String) state.getAttribute(NOTE_SHAREWITH)) : 0);
-            nNote.setCreatorId(userDirectoryService.getCurrentUser().getId());
-            assignmentSupplementItemService.saveNoteItem(nNote);
-        }
-        // all purpose
-        if (state.getAttribute(ALLPURPOSE_TO_DELETE) != null && "true".equals((String) state.getAttribute(ALLPURPOSE_TO_DELETE))) {
-            // to remove allPurpose item
-            AssignmentAllPurposeItem nAllPurpose = assignmentSupplementItemService.getAllPurposeItem(aId);
-            if (nAllPurpose != null) {
-                assignmentSupplementItemService.cleanAttachment(nAllPurpose);
-                nAllPurpose.setAttachmentSet(new HashSet<>());
-                assignmentSupplementItemService.cleanAllPurposeItemAccess(nAllPurpose);
-                nAllPurpose.setAccessSet(new HashSet<>());
-                assignmentSupplementItemService.removeAllPurposeItem(nAllPurpose);
-            }
-        } else if (state.getAttribute(ALLPURPOSE_TITLE) != null) {
-            // edit/add allPurpose item
-            AssignmentAllPurposeItem nAllPurpose = assignmentSupplementItemService.getAllPurposeItem(aId);
-            if (nAllPurpose == null) {
-                nAllPurpose = assignmentSupplementItemService.newAllPurposeItem();
-                nAllPurpose.setAssignmentId(assignment.getId());
-                nAllPurpose.setHide(false);//SAK-33681
-                assignmentSupplementItemService.saveAllPurposeItem(nAllPurpose);
-            }
-            nAllPurpose.setTitle((String) state.getAttribute(ALLPURPOSE_TITLE));
-            nAllPurpose.setText((String) state.getAttribute(ALLPURPOSE_TEXT));
-
-            boolean allPurposeShowFrom = state.getAttribute(ALLPURPOSE_SHOW_FROM) != null ? (Boolean) state.getAttribute(ALLPURPOSE_SHOW_FROM) : false;
-            boolean allPurposeShowTo = state.getAttribute(ALLPURPOSE_SHOW_TO) != null ? (Boolean) state.getAttribute(ALLPURPOSE_SHOW_TO) : false;
-            boolean allPurposeHide = state.getAttribute(ALLPURPOSE_HIDE) != null ? (Boolean) state.getAttribute(ALLPURPOSE_HIDE) : false;
-            nAllPurpose.setHide(allPurposeHide);
-            // save the release and retract dates
-            if (allPurposeShowFrom && !allPurposeHide) {
-                // save release date
-                Instant releaseTime = getTimeFromState(state, ALLPURPOSE_RELEASE_MONTH, ALLPURPOSE_RELEASE_DAY, ALLPURPOSE_RELEASE_YEAR, ALLPURPOSE_RELEASE_HOUR, ALLPURPOSE_RELEASE_MIN);
-                nAllPurpose.setReleaseDate(Date.from(releaseTime));
-            } else {
-                nAllPurpose.setReleaseDate(null);
-            }
-            if (allPurposeShowTo && !allPurposeHide) {
-                // save retract date
-                Instant retractTime = getTimeFromState(state, ALLPURPOSE_RETRACT_MONTH, ALLPURPOSE_RETRACT_DAY, ALLPURPOSE_RETRACT_YEAR, ALLPURPOSE_RETRACT_HOUR, ALLPURPOSE_RETRACT_MIN);
-                nAllPurpose.setRetractDate(Date.from(retractTime));
-            } else {
-                nAllPurpose.setRetractDate(null);
-            }
-            nAllPurpose.setAttachmentSet(getAssignmentSupplementItemAttachment(state, nAllPurpose, ALLPURPOSE_ATTACHMENTS));
-
-            // clean the access list first
-            if (state.getAttribute(ALLPURPOSE_ACCESS) != null) {
-                // get the access settings
-                List<String> accessList = (List<String>) state.getAttribute(ALLPURPOSE_ACCESS);
-
-                assignmentSupplementItemService.cleanAllPurposeItemAccess(nAllPurpose);
-                Set<AssignmentAllPurposeItemAccess> accessSet = new HashSet<AssignmentAllPurposeItemAccess>();
-                try {
-                    AuthzGroup realm = authzGroupService.getAuthzGroup(siteService.siteReference(siteId));
-                    Set<Role> roles = realm.getRoles();
-                    for (Iterator iRoles = roles.iterator(); iRoles.hasNext(); ) {
-                        // iterator through roles first
-                        Role r = (Role) iRoles.next();
-                        if (accessList.contains(r.getId())) {
-                            AssignmentAllPurposeItemAccess access = assignmentSupplementItemService.newAllPurposeItemAccess();
-                            access.setAccess(r.getId());
-                            access.setAssignmentAllPurposeItem(nAllPurpose);
-                            assignmentSupplementItemService.saveAllPurposeItemAccess(access);
-                            accessSet.add(access);
-                        } else {
-                            // if the role is not selected, iterate through the users with this role
-                            Set userIds = realm.getUsersHasRole(r.getId());
-                            for (Iterator iUserIds = userIds.iterator(); iUserIds.hasNext(); ) {
-                                String userId = (String) iUserIds.next();
-                                if (accessList.contains(userId)) {
-                                    AssignmentAllPurposeItemAccess access = assignmentSupplementItemService.newAllPurposeItemAccess();
-                                    access.setAccess(userId);
-                                    access.setAssignmentAllPurposeItem(nAllPurpose);
-                                    assignmentSupplementItemService.saveAllPurposeItemAccess(access);
-                                    accessSet.add(access);
-                                }
-                            }
-                        }
-                    }
-                } catch (Exception e) {
-                    log.warn(this + ":post_save_assignment " + e.toString() + "error finding authzGroup for = " + siteId);
-                }
-                nAllPurpose.setAccessSet(accessSet);
-            }
-            assignmentSupplementItemService.saveAllPurposeItem(nAllPurpose);
-        }
-    }
-
-    private Set<AssignmentSupplementItemAttachment> getAssignmentSupplementItemAttachment(SessionState state, AssignmentSupplementItemWithAttachment mItem, String attachmentString) {
-        Set<AssignmentSupplementItemAttachment> sAttachments = new HashSet<AssignmentSupplementItemAttachment>();
-        List<String> attIdList = assignmentSupplementItemService.getAttachmentListForSupplementItem(mItem);
-        if (state.getAttribute(attachmentString) != null) {
-            List currentAttachments = (List) state.getAttribute(attachmentString);
-            for (Iterator aIterator = currentAttachments.iterator(); aIterator.hasNext(); ) {
-                Reference attRef = (Reference) aIterator.next();
-                String attRefId = attRef.getReference();
-                // if the attachment is not exist, add it into db
-                if (!attIdList.contains(attRefId)) {
-                    AssignmentSupplementItemAttachment mAttach = assignmentSupplementItemService.newAttachment();
-                    mAttach.setAssignmentSupplementItemWithAttachment(mItem);
-                    mAttach.setAttachmentId(attRefId);
-                    assignmentSupplementItemService.saveAttachment(mAttach);
-                    sAttachments.add(mAttach);
-                }
-            }
-        }
-        return sAttachments;
     }
 
     /**
@@ -10615,13 +10437,13 @@ public class AssignmentAction extends PagedResourceActionII {
                 String grade = assignmentService.getGradeDisplay(s.getGrade(), a.getTypeOfGrade(), a.getScaleFactor());
                 state.setAttribute(GRADE_SUBMISSION_GRADE, grade);
 
-                // populate grade overrides if they exist
-                if (a.getIsGroup()) {
-	                for (AssignmentSubmissionSubmitter submitter : s.getSubmitters()) {
-	                    String gradeOverride = assignmentService.getGradeForSubmitter(s, submitter.getSubmitter());
-	                    if (!StringUtils.equals(grade, gradeOverride)) {
-	                        state.setAttribute(GRADE_SUBMISSION_GRADE + "_" + submitter.getSubmitter(), gradeOverride);
-	                    }
+                // populate grade overrides if they exist (skip when anonymous grading)
+                if (AssignmentToolUtils.allowGroupOverrides(a, assignmentService)) {
+                        for (AssignmentSubmissionSubmitter submitter : s.getSubmitters()) {
+                            String gradeOverride = assignmentService.getGradeForSubmitter(s, submitter.getSubmitter());
+                            if (!StringUtils.equals(grade, gradeOverride)) {
+                                state.setAttribute(GRADE_SUBMISSION_GRADE + "_" + submitter.getSubmitter(), gradeOverride);
+                            }
 	                }
                 }
 
@@ -11086,7 +10908,9 @@ public class AssignmentAction extends PagedResourceActionII {
         List refs = new ArrayList();
 
         String attachmentsFor = (String) state.getAttribute(ATTACHMENTS_FOR);
+        boolean wasProcessingAttachments = false;
         if (attachmentsFor != null && attachmentsFor.equals(attachmentsKind)) {
+            wasProcessingAttachments = true;
             ToolSession session = sessionManager.getCurrentToolSession();
             if (session.getAttribute(FilePickerHelper.FILE_PICKER_CANCEL) == null &&
                     session.getAttribute(FilePickerHelper.FILE_PICKER_ATTACHMENTS) != null) {
@@ -11106,7 +10930,17 @@ public class AssignmentAction extends PagedResourceActionII {
         }
 
         // this is to keep the proper node div open
-        context.put("attachments_for", attachmentsKind);
+        // Only set attachments_for if this is the type that was being processed for attachments
+        if (wasProcessingAttachments) {
+            // Map the attachment kind to the corresponding node name for JavaScript
+            String nodeName = attachmentsKind;
+            if (MODELANSWER_ATTACHMENTS.equals(attachmentsKind)) {
+                nodeName = "modelanswer";
+            } else if (ALLPURPOSE_ATTACHMENTS.equals(attachmentsKind)) {
+                nodeName = "allPurpose";
+            }
+            context.put("attachments_for", nodeName);
+        }
     }
 
     /**
@@ -11613,8 +11447,8 @@ public class AssignmentAction extends PagedResourceActionII {
                     addAlert(state, rb.getString("plespethe2"));
                 }
 
-                // check for grade overrides
-                if (a.getIsGroup()) {
+                // check for grade overrides (not applicable when anonymous grading)
+                if (AssignmentToolUtils.allowGroupOverrides(a, assignmentService)) {
                     HashMap<String, String> scaledValues = new HashMap<String, String>();
                     Set<AssignmentSubmissionSubmitter> submitters = submission.getSubmitters();
                     for (AssignmentSubmissionSubmitter submitter : submitters) {
@@ -13264,6 +13098,17 @@ public class AssignmentAction extends PagedResourceActionII {
         return groups;
     }
 
+    private Collection<Group> getCurrentUserGroupsInSite(String contextString) {
+        try {
+            Site site = siteService.getSite(contextString);
+            return assignmentService.allowAllGroups(contextString)
+                    ? site.getGroups() : site.getGroupsWithMember(userDirectoryService.getCurrentUser().getId());
+        } catch (IdUnusedException e) {
+            log.warn("Cannot get groups for site {}", contextString, e);
+            return Collections.emptyList();
+        }
+    }
+
     /**
      * return list of submission object based on the group filter/search result
      *
@@ -14424,10 +14269,6 @@ public class AssignmentAction extends PagedResourceActionII {
         ParameterParser params = data.getParameters();
 
         String text = StringUtils.trimToNull(params.get("modelanswer_text"));
-        if (text == null) {
-            // no text entered for model answer
-            addAlert(state, rb.getString("modelAnswer.show_to_student.alert.noText"));
-        }
 
         int showTo = params.getInt("modelanswer_showto");
         if (showTo == 0) {

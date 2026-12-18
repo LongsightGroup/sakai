@@ -591,7 +591,6 @@ public class DeliveryBean implements Serializable {
       if (session != null) {
         sb.append("         - User EID  : ").append(session.getUserEid()).append("\n");
         sb.append("         - User ID   : ").append(session.getUserId()).append("\n");
-        sb.append("         - Session ID: ").append(session.getId()).append("\n");
       } else {
         sb.append("         - Session is null. Cannot determine user.\n");
       }
@@ -1257,9 +1256,6 @@ public class DeliveryBean implements Serializable {
   }
 
   public String validatePassword() {
-    log.debug("**** password={}", password);
-    log.debug("**** setting password={}", getSettings().getPassword());
-    
     if (StringUtils.isBlank(password)) {
     	return "passwordAccessError";
     }
@@ -1960,12 +1956,24 @@ public class DeliveryBean implements Serializable {
   }
 
   public boolean getShowFeedbackLink() {
-      return ("reviewAssessment".equals(getActionString())
-              || "takeAssessment".equals(getActionString())
-              || "takeAssessmentViaUrl".equals(getActionString())
-              || "previewAssessment".equals(getActionString()))
-             && ! ("1".equals(getNavigation()) && getPageContents().getIsNoParts())
-             && (getFeedbackComponent().getShowImmediate() || feedbackOnDate);
+      boolean takingAssessment = "takeAssessment".equals(getActionString())
+              || "takeAssessmentViaUrl".equals(getActionString());
+      boolean reviewingOrPreviewing = "reviewAssessment".equals(getActionString())
+              || "previewAssessment".equals(getActionString());
+      if (!takingAssessment && !reviewingOrPreviewing) {
+          return false;
+      }
+      if ("1".equals(getNavigation()) && getPageContents().getIsNoParts()) {
+          return false;
+      }
+      // While a student is actively taking the assessment, only Immediate Feedback shows
+      // feedback mid-take. "On specific dates" feedback is for review after submission, so
+      // feedbackOnDate must not surface the Feedback link during a take (also covers post-deadline
+      // retakes/resubmits, where feedbackOnDate has since flipped true).
+      if (takingAssessment) {
+          return getFeedbackComponent().getShowImmediate();
+      }
+      return getFeedbackComponent().getShowImmediate() || feedbackOnDate;
   }
 
   public boolean getShowReturnToAssessmentLink() {
@@ -2225,8 +2233,8 @@ public class DeliveryBean implements Serializable {
 	  //If using extended Time Delivery, the late submission setting is based on retracted
 	  verifyExtendedTimeDeliveryService();
 	  if (extendedTimeDeliveryService.hasExtendedTime()) {
-		  //Accept it if it's not retracted on the extended time entry
-		  acceptLateSubmission = (extendedTimeDeliveryService.getRetractDate() != null) ? !isRetracted(false) : false;
+		  //Accept if extended time late submission field is blank or has not expired
+		  acceptLateSubmission = !isRetracted(false);
 	  }
 	  return acceptLateSubmission;
   }
@@ -2544,6 +2552,7 @@ public class DeliveryBean implements Serializable {
             }
 
             if (item.getItemData().getTypeId().longValue() == TypeIfc.MULTIPLE_CHOICE.longValue() ||
+                    item.getItemData().getTypeId().longValue() == TypeIfc.MULTIPLE_CORRECT.longValue() ||
                     item.getItemData().getTypeId().longValue() == TypeIfc.MULTIPLE_CORRECT_SINGLE_SELECTION.longValue() ||
                     item.getItemData().getTypeId().longValue() == TypeIfc.MULTIPLE_CHOICE_SURVEY.longValue() ||
                     item.getItemData().getTypeId().longValue() == TypeIfc.MATRIX_CHOICES_SURVEY.longValue()) {

@@ -43,14 +43,15 @@
     <script type="text/javascript" src="/samigo-app/js/sortHelper.js"></script>
     <script>
         $(document).ready(function() {
+            const pageLengthStorageKey = `samigo-pageLength-${portal.user.id}`;
 
             function getPageLength() {
-                const pageLength = localStorage.getItem(`samigo-pageLength-\${portal.user.id}`);
-                return pageLength === null ? 20 : parseInt(pageLength);
+                const pageLength = localStorage.getItem(pageLengthStorageKey);
+                return pageLength === null ? 20 : parseInt(pageLength, 10);
             }
 
             function setPageLength(pageLength) {
-                localStorage.setItem(`samigo-pageLength-\${portal.user.id}`, pageLength);
+                localStorage.setItem(pageLengthStorageKey, pageLength);
             }
 
             const notEmptyTableTd = $("#authorIndexForm\\:coreAssessments td:not(:empty)").length;
@@ -382,7 +383,7 @@
                         </h:panelGroup>
 
                         <h:panelGroup rendered="#{(author.isGradeable && assessment.hasAssessmentGradingData) && (author.isEditable && !(!author.editPubAssessmentRestricted || !assessment.hasAssessmentGradingData))}">
-                            <f:verbatim><button class="btn btn-pirmary btn-xs dropdown-toggle" aria-expanded="false" data-bs-toggle="dropdown" title="</f:verbatim>
+                            <f:verbatim><button class="btn btn-primary btn-xs dropdown-toggle" aria-expanded="false" data-bs-toggle="dropdown" title="</f:verbatim>
                                 <h:outputText value="#{authorMessages.actions_for} " />
                                 <h:outputText value="#{authorFrontDoorMessages.assessment_draft} - " rendered="#{assessment['class'].simpleName == 'AssessmentFacade'}" />
                                 <h:outputText value="#{assessment.title}" />

@@ -21,6 +21,8 @@
 
 package org.sakaiproject.assignment.impl;
 
+import static org.mockito.ArgumentMatchers.eq;
+
 import static org.hamcrest.CoreMatchers.is;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -44,6 +46,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1436,6 +1439,120 @@ public class AssignmentServiceTest extends AbstractTransactionalJUnit4SpringCont
     }
 
     @Test
+    public void assignmentsByStudentAppliesSubmitterAndGradingPermissions() throws Exception {
+        String context = UUID.randomUUID().toString();
+        String siteRef = "/site/" + context;
+        String groupRef = siteRef + "/group/assigned";
+        String otherGroupRef = siteRef + "/group/other";
+        String teachingAssistant = "teaching-assistant";
+        User student = mock(User.class);
+        User otherStudent = mock(User.class);
+        when(student.getId()).thenReturn("student");
+        when(otherStudent.getId()).thenReturn("other-student");
+        when(userDirectoryService.getOptionalUser("student")).thenReturn(Optional.of(student));
+        when(userDirectoryService.getOptionalUser("other-student")).thenReturn(Optional.of(otherStudent));
+        Site site = mock(Site.class);
+        Group group = mock(Group.class);
+        Group otherGroup = mock(Group.class);
+        Member studentMember = mock(Member.class);
+        Member taMember = mock(Member.class);
+        Role studentRole = mock(Role.class);
+        Role taRole = mock(Role.class);
+        when(studentMember.getUserId()).thenReturn("student");
+        when(studentMember.getRole()).thenReturn(studentRole);
+        when(taMember.getUserId()).thenReturn(teachingAssistant);
+        when(taMember.getRole()).thenReturn(taRole);
+        when(studentRole.isAllowed(AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT_SUBMISSION)).thenReturn(true);
+        when(siteService.getSite(context)).thenReturn(site);
+        when(siteService.siteReference(context)).thenReturn(siteRef);
+        when(site.getReference()).thenReturn(siteRef);
+        when(site.getUsers()).thenReturn(Set.of("student", "other-student", teachingAssistant));
+        when(site.getGroups()).thenReturn(List.of(group, otherGroup));
+        when(site.getGroupsWithMember(teachingAssistant)).thenReturn(List.of(group));
+        when(group.getReference()).thenReturn(groupRef);
+        when(group.getUsers()).thenReturn(Set.of("student", teachingAssistant));
+        when(group.getMembers()).thenReturn(Set.of(studentMember, taMember));
+        when(otherGroup.getReference()).thenReturn(otherGroupRef);
+        when(otherGroup.getUsers()).thenReturn(Set.of("other-student"));
+        when(authzGroupService.getUsersIsAllowed(AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT_SUBMISSION,
+                List.of(siteRef))).thenReturn(Set.of("student", "other-student"));
+        when(serverConfigurationService.getStringList(AssignmentConstants.SAK_PROP_NON_SUBMITTER_PERMISSIONS,
+                AssignmentConstants.SAK_PROP_NON_SUBMITTER_PERMISSIONS_DEFAULT)).thenReturn(List.of(AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT));
+
+        Assignment siteAssignment = createNewAssignment(context);
+        siteAssignment.setDraft(false);
+        Assignment groupAssignment = createNewAssignment(context);
+        groupAssignment.setDraft(false);
+        groupAssignment.setTypeOfAccess(Assignment.Access.GROUP);
+        groupAssignment.setGroups(new HashSet<>(Set.of(groupRef)));
+        when(sessionManager.getCurrentSessionUserId()).thenReturn(teachingAssistant);
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(teachingAssistant),
+                eq(AssignmentServiceConstants.SECURE_ACCESS_ASSIGNMENT), anyCollection())).thenReturn(Set.of(groupRef));
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_ACCESS_ASSIGNMENT, groupRef)).thenReturn(true);
+        String groupAssignmentRef = AssignmentReferenceReckoner.reckoner().assignment(groupAssignment).reckon().getReference();
+        String siteAssignmentRef = AssignmentReferenceReckoner.reckoner().assignment(siteAssignment).reckon().getReference();
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION, groupAssignmentRef)).thenReturn(true);
+
+        Map<User, List<Assignment>> taAssignments = assignmentService.getAssignmentsByStudent(context, AssignmentConstants.ALL);
+        Assert.assertEquals(Set.of(student), taAssignments.keySet());
+        Assert.assertEquals(List.of(groupAssignment), taAssignments.get(student));
+        Assert.assertEquals(taAssignments, assignmentService.getAssignmentsByStudent(context, groupRef));
+        Assert.assertTrue(assignmentService.getAssignmentsByStudent(context, otherGroupRef).isEmpty());
+        Assert.assertTrue(assignmentService.getAssignmentsByStudent(context, "missing-group").isEmpty());
+
+        groupAssignment.getProperties().put(AssignmentServiceConstants.NEW_ASSIGNMENT_CHECK_ANONYMOUS_GRADING, "true");
+        Assert.assertTrue(assignmentService.getAssignmentsByStudent(context, AssignmentConstants.ALL).get(student).isEmpty());
+        groupAssignment.getProperties().remove(AssignmentServiceConstants.NEW_ASSIGNMENT_CHECK_ANONYMOUS_GRADING);
+
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_ALL_GROUPS, siteRef)).thenReturn(true);
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION, siteAssignmentRef)).thenReturn(true);
+        Map<User, List<Assignment>> instructorAssignments = assignmentService.getAssignmentsByStudent(context, AssignmentConstants.ALL);
+        Assert.assertEquals(Set.of(student, otherStudent), instructorAssignments.keySet());
+        Assert.assertEquals(Set.of(siteAssignment, groupAssignment), new HashSet<>(instructorAssignments.get(student)));
+        Assert.assertEquals(List.of(siteAssignment), instructorAssignments.get(otherStudent));
+
+        when(securityService.unlock("student", AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT, siteRef)).thenReturn(true);
+        Assert.assertEquals(Set.of(otherStudent), assignmentService.getAssignmentsByStudent(context, AssignmentConstants.ALL).keySet());
+    }
+
+    @Test
+    public void canSubmitOnBehalfWithAssignmentGroupPermission() throws Exception {
+        String context = UUID.randomUUID().toString();
+        String siteRef = "/site/" + context;
+        String groupRef = siteRef + "/group/assigned";
+        String otherGroupRef = siteRef + "/group/other";
+        String teachingAssistant = "teaching-assistant";
+        Assignment assignment = createNewAssignment(context);
+        assignment.setTypeOfAccess(Assignment.Access.GROUP);
+        assignment.setGroups(new HashSet<>(Set.of(groupRef)));
+        assignment.setDraft(false);
+        assignment.setOpenDate(Instant.now().minus(1, ChronoUnit.DAYS));
+        assignment.setCloseDate(Instant.now().plus(1, ChronoUnit.DAYS));
+
+        Site site = mock(Site.class);
+        Group group = mock(Group.class);
+        when(siteService.getSite(context)).thenReturn(site);
+        when(siteService.siteReference(context)).thenReturn(siteRef);
+        when(site.getGroups()).thenReturn(List.of(group));
+        when(group.getReference()).thenReturn(groupRef);
+        when(sessionManager.getCurrentSessionUserId()).thenReturn(teachingAssistant);
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(teachingAssistant),
+                eq(AssignmentServiceConstants.SECURE_ACCESS_ASSIGNMENT), anyCollection())).thenReturn(Set.of(groupRef));
+
+        Assert.assertFalse(assignmentService.canSubmit(assignment));
+        when(securityService.unlock(teachingAssistant, AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT, otherGroupRef)).thenReturn(true);
+        Assert.assertFalse(assignmentService.canSubmit(assignment));
+
+        when(securityService.unlock(teachingAssistant, AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT, groupRef)).thenReturn(true);
+        Assert.assertTrue(assignmentService.canSubmit(assignment));
+
+        assignment.setTypeOfAccess(Assignment.Access.SITE);
+        Assert.assertFalse(assignmentService.canSubmit(assignment));
+        when(securityService.unlock(teachingAssistant, AssignmentServiceConstants.SECURE_ADD_ASSIGNMENT, siteRef)).thenReturn(true);
+        Assert.assertTrue(assignmentService.canSubmit(assignment));
+    }
+
+    @Test
     public void canSubmit() {
         String context = UUID.randomUUID().toString();
         Instant now = Instant.now();
@@ -1646,6 +1763,89 @@ public class AssignmentServiceTest extends AbstractTransactionalJUnit4SpringCont
 
         // Verify that createUserTask is called on our taskService mock, with the correct arguments
         verify(taskService).createUserTask(task, userTaskBean);
+    }
+
+    @Test
+    public void getSelectedGroupUsers() throws Exception {
+        String context = UUID.randomUUID().toString();
+        String siteRef = "/site/" + context;
+        String graderId = UUID.randomUUID().toString();
+        Assignment assignment = createNewAssignment(context);
+        String assignmentRef = AssignmentReferenceReckoner.reckoner().assignment(assignment).reckon().getReference();
+        when(sessionManager.getCurrentSessionUserId()).thenReturn(graderId);
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION, assignmentRef)).thenReturn(true);
+
+        String id1 = UUID.randomUUID().toString();
+        String id2 = UUID.randomUUID().toString();
+        String id3 = UUID.randomUUID().toString();
+        String id4 = UUID.randomUUID().toString();
+        User u1 = when(mock(User.class).getId()).thenReturn(id1).getMock();
+        User u2 = when(mock(User.class).getId()).thenReturn(id2).getMock();
+        User u3 = when(mock(User.class).getId()).thenReturn(id3).getMock();
+        User u4 = when(mock(User.class).getId()).thenReturn(id4).getMock();
+        for (User u : List.of(u1, u2, u3, u4)) {
+            when(userDirectoryService.getUser(u.getId())).thenReturn(u);
+        }
+
+        when(userDirectoryService.getUser("missing-user")).thenThrow(new UserNotDefinedException("missing-user"));
+        List<User> allowed = List.of(u1, u2, u3); // u4 may not submit
+
+        String groupRefA = siteRef + "/group/a";
+        String groupRefB = siteRef + "/group/b";
+        String groupRefGhosts = siteRef + "/group/ghosts";
+        String groupRefDeleted = siteRef + "/group/deleted";
+        Group groupA = when(mock(Group.class).getReference()).thenReturn(groupRefA).getMock();
+        Group groupB = when(mock(Group.class).getReference()).thenReturn(groupRefB).getMock();
+        Group ghosts = when(mock(Group.class).getReference()).thenReturn(groupRefGhosts).getMock();
+        Group deleted = when(mock(Group.class).getReference()).thenReturn(groupRefDeleted).getMock();
+        when(groupA.getId()).thenReturn("a");
+        when(groupB.getId()).thenReturn("b");
+
+        // realm members; LinkedHashSet keeps the returned user order predictable
+        AuthzGroup siteRealm = when(mock(AuthzGroup.class).getUsers()).thenReturn(new LinkedHashSet<>(List.of(id1, id2, id3, id4))).getMock();
+        AuthzGroup realmA = when(mock(AuthzGroup.class).getUsers()).thenReturn(new LinkedHashSet<>(List.of(id1, id2))).getMock();
+        AuthzGroup realmB = when(mock(AuthzGroup.class).getUsers()).thenReturn(new LinkedHashSet<>(List.of(id2, id3))).getMock();
+        AuthzGroup realmGhosts = when(mock(AuthzGroup.class).getUsers()).thenReturn(new LinkedHashSet<>(List.of(id1, "missing-user"))).getMock();
+        when(authzGroupService.getAuthzGroup(siteRef)).thenReturn(siteRealm);
+        when(authzGroupService.getAuthzGroup(groupRefA)).thenReturn(realmA);
+        when(authzGroupService.getAuthzGroup(groupRefB)).thenReturn(realmB);
+        when(authzGroupService.getAuthzGroup(groupRefGhosts)).thenReturn(realmGhosts);
+        when(authzGroupService.getAuthzGroup(groupRefDeleted)).thenThrow(new GroupNotDefinedException(groupRefDeleted));
+
+        Site site = mock(Site.class);
+        when(site.getReference()).thenReturn(siteRef);
+        when(site.getGroups()).thenReturn(List.of(groupA, groupB, ghosts, deleted));
+        when(siteService.siteReference(context)).thenReturn(siteRef);
+        when(siteService.getSite(context)).thenReturn(site);
+
+        // blank selection
+        Assert.assertTrue(assignmentService.getSelectedGroupUsers(null, context, assignment, allowed).isEmpty());
+        Assert.assertTrue(assignmentService.getSelectedGroupUsers(" ", context, assignment, allowed).isEmpty());
+
+        // all, without asn.all.groups: union of gradeable groups, u2 (in both) appears once
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(graderId), eq(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION), anyCollection())).thenReturn(Set.of(groupRefA, groupRefB));
+        List<User> users = assignmentService.getSelectedGroupUsers(AssignmentConstants.ALL, context, assignment, allowed);
+        Assert.assertEquals(3, users.size());
+        Assert.assertEquals(Set.of(u1, u2, u3), new HashSet<>(users));
+
+        // undefined users and deleted groups are skipped
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(graderId), eq(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION), anyCollection())).thenReturn(Set.of(groupRefGhosts, groupRefDeleted));
+        Assert.assertEquals(List.of(u1), assignmentService.getSelectedGroupUsers(AssignmentConstants.ALL, context, assignment, allowed));
+
+        // single group by reference or id: only that group, and only if gradeable
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(graderId), eq(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION), anyCollection())).thenReturn(Set.of(groupRefA));
+        Assert.assertEquals(List.of(u1, u2), assignmentService.getSelectedGroupUsers(groupRefA, context, assignment, allowed));
+        Assert.assertEquals(List.of(u1, u2), assignmentService.getSelectedGroupUsers("a", context, assignment, allowed));
+        // group B is in the site but not gradeable; unknown reference matches nothing
+        Assert.assertTrue(assignmentService.getSelectedGroupUsers(groupRefB, context, assignment, allowed).isEmpty());
+        Assert.assertTrue(assignmentService.getSelectedGroupUsers("b", context, assignment, allowed).isEmpty());
+        Assert.assertTrue(assignmentService.getSelectedGroupUsers(siteRef + "/group/none", context, assignment, allowed).isEmpty());
+
+        // with asn.all.groups: all uses site members, a single group is still just that group
+        when(authzGroupService.getAuthzGroupsIsAllowed(eq(graderId), eq(AssignmentServiceConstants.SECURE_GRADE_ASSIGNMENT_SUBMISSION), anyCollection())).thenReturn(Set.of(groupRefA));
+        when(securityService.unlock(AssignmentServiceConstants.SECURE_ALL_GROUPS, siteRef)).thenReturn(true);
+        Assert.assertEquals(List.of(u1, u2, u3), assignmentService.getSelectedGroupUsers(AssignmentConstants.ALL, context, assignment, allowed));
+        Assert.assertEquals(List.of(u1, u2), assignmentService.getSelectedGroupUsers(groupRefA, context, assignment, allowed));
     }
 
     private AssignmentSubmission createNewSubmission(String context, String submitterId, Assignment assignment) throws UserNotDefinedException, IdUnusedException {

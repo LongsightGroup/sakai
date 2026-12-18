@@ -20,9 +20,11 @@ package org.sakaiproject.component.app.messageforums.ui;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
@@ -34,6 +36,7 @@ import org.sakaiproject.api.app.messageforums.DBMembershipItem;
 import org.sakaiproject.api.app.messageforums.DiscussionForum;
 import org.sakaiproject.api.app.messageforums.DiscussionTopic;
 import org.sakaiproject.api.app.messageforums.MembershipItem;
+import org.sakaiproject.api.app.messageforums.PermissionLevel;
 import org.sakaiproject.api.app.messageforums.PermissionLevelManager;
 import org.sakaiproject.api.app.messageforums.ui.DiscussionForumManager;
 import org.sakaiproject.api.app.messageforums.ui.UIPermissionsManager;
@@ -61,20 +64,6 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class UIPermissionsManagerImpl implements UIPermissionsManager {
 
-    private static final Predicate<DBMembershipItem> ifChangeSettings = item -> item.getPermissionLevel().getChangeSettings();
-    private static final Predicate<DBMembershipItem> ifDeleteAny = item -> item.getPermissionLevel().getDeleteAny();
-    private static final Predicate<DBMembershipItem> ifDeleteOwn = item -> item.getPermissionLevel().getDeleteOwn();
-    private static final Predicate<DBMembershipItem> ifMarkAsRead = item -> item.getPermissionLevel().getMarkAsRead();
-    private static final Predicate<DBMembershipItem> ifModeratePostings = item -> item.getPermissionLevel().getModeratePostings();
-    private static final Predicate<DBMembershipItem> ifMovePosting = item -> item.getPermissionLevel().getMovePosting();
-    private static final Predicate<DBMembershipItem> ifNewResponse = item -> item.getPermissionLevel().getNewResponse();
-    private static final Predicate<DBMembershipItem> ifNewResponseToResponse = item -> item.getPermissionLevel().getNewResponseToResponse();
-    private static final Predicate<DBMembershipItem> ifPostToGradebook = item -> item.getPermissionLevel().getPostToGradebook();
-    private static final Predicate<DBMembershipItem> ifRead = i -> i.getPermissionLevel().getRead();
-    private static final Predicate<DBMembershipItem> ifReviseAny = item -> item.getPermissionLevel().getReviseAny();
-    private static final Predicate<DBMembershipItem> ifReviseOwn = item -> item.getPermissionLevel().getReviseOwn();
-
-
     @Setter private AuthzGroupService authzGroupService;
     @Setter private DiscussionForumManager forumManager;
     @Setter private MemoryService memoryService;
@@ -88,18 +77,53 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
     private Cache<String, Set<DBMembershipItem>> membershipItemCache;
     private Cache<String, Set<String>> userGroupMembershipCache;
 
+    private Predicate<DBMembershipItem> ifChangeSettings;
+    private Predicate<DBMembershipItem> ifDeleteAny;
+    private Predicate<DBMembershipItem> ifDeleteOwn;
+    private Predicate<DBMembershipItem> ifMarkAsRead;
+    private Predicate<DBMembershipItem> ifModeratePostings;
+    private Predicate<DBMembershipItem> ifMovePosting;
+    private Predicate<DBMembershipItem> ifNewResponse;
+    private Predicate<DBMembershipItem> ifNewResponseToResponse;
+    private Predicate<DBMembershipItem> ifPostToGradebook;
+    private Predicate<DBMembershipItem> ifRead;
+    private Predicate<DBMembershipItem> ifReviseAny;
+    private Predicate<DBMembershipItem> ifReviseOwn;
+
     public void init() {
         log.info("init()");
         userGroupMembershipCache = memoryService.getCache("org.sakaiproject.component.app.messageforums.ui.UIPermissionsManagerImpl.userGroupMembershipCache");
         membershipItemCache = memoryService.getCache("org.sakaiproject.component.app.messageforums.ui.UIPermissionsManagerImpl.membershipItemCache");
+
+        ifChangeSettings = item -> resolvePermissionLevel(item).map(PermissionLevel::getChangeSettings).orElse(false);
+        ifDeleteAny = item -> resolvePermissionLevel(item).map(PermissionLevel::getDeleteAny).orElse(false);
+        ifDeleteOwn = item -> resolvePermissionLevel(item).map(PermissionLevel::getDeleteOwn).orElse(false);
+        ifMarkAsRead = item -> resolvePermissionLevel(item).map(PermissionLevel::getMarkAsRead).orElse(false);
+        ifModeratePostings = item -> resolvePermissionLevel(item).map(PermissionLevel::getModeratePostings).orElse(false);
+        ifMovePosting = item -> resolvePermissionLevel(item).map(PermissionLevel::getMovePosting).orElse(false);
+        ifNewResponse = item -> resolvePermissionLevel(item).map(PermissionLevel::getNewResponse).orElse(false);
+        ifNewResponseToResponse = item -> resolvePermissionLevel(item).map(PermissionLevel::getNewResponseToResponse).orElse(false);
+        ifPostToGradebook = item -> resolvePermissionLevel(item).map(PermissionLevel::getPostToGradebook).orElse(false);
+        ifRead = item -> resolvePermissionLevel(item).map(PermissionLevel::getRead).orElse(false);
+        ifReviseAny = item -> resolvePermissionLevel(item).map(PermissionLevel::getReviseAny).orElse(false);
+        ifReviseOwn = item -> resolvePermissionLevel(item).map(PermissionLevel::getReviseOwn).orElse(false);
+
         forumManager.setUiPermissionsManager(this);
+    }
+
+    private Optional<PermissionLevel> resolvePermissionLevel(DBMembershipItem item) {
+        if (item == null) return Optional.empty();
+        PermissionLevel level = item.getPermissionLevel();
+        if (level != null) return Optional.of(level);
+        return Optional.ofNullable(item.getPermissionLevelName())
+                .flatMap(name -> Optional.ofNullable(permissionLevelManager.getPermissionLevelByName(name)));
     }
 
     @Override
     public boolean isNewForum() {
         if (isSuperUser()) return true;
 
-        Predicate<DBMembershipItem> ifNewForum = item -> item.getPermissionLevel().getNewForum();
+        Predicate<DBMembershipItem> ifNewForum = item -> resolvePermissionLevel(item).map(PermissionLevel::getNewForum).orElse(false);
         return getAreaItemsByCurrentUser().stream().anyMatch(ifNewForum);
     }
 
@@ -146,7 +170,7 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
                 && isInstructorForAllowedGroup(forum.getId(), true, siteId, getCurrentUserId())) {
             return true;
         }
-        Predicate<DBMembershipItem> ifNewTopic = item -> item.getPermissionLevel().getNewTopic();
+        Predicate<DBMembershipItem> ifNewTopic = item -> resolvePermissionLevel(item).map(PermissionLevel::getNewTopic).orElse(false);
         return getForumItemsByCurrentUser(forum).stream().anyMatch(ifNewTopic);
     }
 
@@ -161,9 +185,9 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
 
         if (forum != null
                 && !forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifNewResponse);
         }
         return false;
@@ -180,9 +204,9 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
 
         if (forum != null
                 && !forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifNewResponseToResponse);
         }
         return false;
@@ -194,9 +218,9 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
 
         if (forum != null
                 && !forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
 
             return getTopicItemsByCurrentUser(topic).stream().anyMatch(ifMovePosting.or(ifReviseAny).or(ifReviseOwn));
         }
@@ -292,9 +316,9 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
         if (checkBaseConditions(topic, forum, userId, contextId)) return true;
 
         return (forum.getDraft() == null || !forum.getDraft())
-                && (forum.getLocked() == null || !forum.getLocked())
+                && !isLocked(forum)
                 && (topic.getDraft() == null || !topic.getDraft())
-                && (topic.getLocked() == null || !topic.getLocked())
+                && !isLocked(topic)
                 && getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifReviseAny);
     }
 
@@ -307,12 +331,12 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
     public boolean isReviseOwn(DiscussionTopic topic, DiscussionForum forum, String userId, String contextId) {
         if (checkBaseConditions(topic, forum, userId, contextId)) return true;
 
-        if (topic.getLocked() == null || topic.getLocked()) return false;
+        if (isLocked(topic)) return false;
 
         if (!forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifReviseOwn);
         }
         return false;
@@ -327,12 +351,12 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
     public boolean isDeleteAny(DiscussionTopic topic, DiscussionForum forum, String userId, String contextId) {
         if (checkBaseConditions(topic, forum, userId, contextId)) return true;
 
-        if (topic.getLocked() == null || topic.getLocked()) return false;
+        if (isLocked(topic)) return false;
 
         if (!forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifDeleteAny);
         }
         return false;
@@ -347,12 +371,12 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
     public boolean isDeleteOwn(DiscussionTopic topic, DiscussionForum forum, String userId, String contextId) {
         if (checkBaseConditions(topic, forum, userId, contextId)) return true;
 
-        if (topic.getLocked() == null || topic.getLocked().equals(Boolean.TRUE)) return false;
+        if (isLocked(topic)) return false;
 
         if (!forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByUser(topic, userId, contextId).stream().anyMatch(ifDeleteOwn);
         }
         return false;
@@ -362,12 +386,12 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
     public boolean isMarkAsRead(DiscussionTopic topic, DiscussionForum forum) {
         if (checkBaseConditions(topic, forum)) return true;
 
-        if (topic.getLocked() == null || topic.getLocked().equals(Boolean.TRUE)) return false;
+        if (isLocked(topic)) return false;
 
         if (!forum.getDraft()
-                && !forum.getLocked()
+                && !isLocked(forum)
                 && !topic.getDraft()
-                && !topic.getLocked()) {
+                && !isLocked(topic)) {
             return getTopicItemsByCurrentUser(topic).stream().anyMatch(ifMarkAsRead);
         }
         return false;
@@ -407,7 +431,7 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
 
         if (isSuperUser(currentUserId)) return true;
 
-        Predicate<DBMembershipItem> ifIdentifyANonAuthors = i -> i.getPermissionLevel().getIdentifyAnonAuthors();
+        Predicate<DBMembershipItem> ifIdentifyANonAuthors = i -> resolvePermissionLevel(i).map(PermissionLevel::getIdentifyAnonAuthors).orElse(false);
         return getTopicItemsByUser(topic, currentUserId, getContextId()).stream().anyMatch(ifIdentifyANonAuthors);
     }
 
@@ -581,8 +605,8 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
         }
 
         boolean ifTopicOwner = topic != null && forumManager.isTopicOwner(topic, userId);
-        boolean ifLockedTopic = topic != null && (topic.getLocked() == null || topic.getLocked());
-        boolean ifLockedForum = forum != null && (forum.getLocked() == null || forum.getLocked());
+        boolean ifLockedTopic = isLocked(topic);
+        boolean ifLockedForum = isLocked(forum);
         boolean ifDraftTopic = topic != null && (topic.getDraft() != null && topic.getDraft());
         boolean ifDraftForum = forum != null && (forum.getDraft() != null && forum.getDraft());
 
@@ -690,6 +714,34 @@ public class UIPermissionsManagerImpl implements UIPermissionsManager {
         // if restricted and belongs to group
         return (forum != null && forum.getRestrictPermissionsForGroups() && isInstructorForAllowedGroup(forum.getId(), true, contextSiteId, userId))
                 || (topic != null && topic.getRestrictPermissionsForGroups() && isInstructorForAllowedGroup(topic.getId(), false, contextSiteId, userId));
+    }
+
+    private boolean isLockedAfterClose(DiscussionForum forum) {
+        if (forum == null) return false;
+        if (!Boolean.TRUE.equals(forum.getAvailabilityRestricted())) return false;
+        if (!Boolean.TRUE.equals(forum.getLockedAfterClosed())) return false;
+        Date closeDate = forum.getCloseDate();
+        return closeDate != null && closeDate.before(new Date());
+    }
+
+    private boolean isLockedAfterClose(DiscussionTopic topic) {
+        if (topic == null) return false;
+        if (!Boolean.TRUE.equals(topic.getAvailabilityRestricted())) return false;
+        if (!Boolean.TRUE.equals(topic.getLockedAfterClosed())) return false;
+        Date closeDate = topic.getCloseDate();
+        return closeDate != null && closeDate.before(new Date());
+    }
+
+    private boolean isLocked(DiscussionForum forum) {
+        if (forum == null) return true;
+        if (Boolean.TRUE.equals(forum.getLocked())) return true;
+        return isLockedAfterClose(forum);
+    }
+
+    private boolean isLocked(DiscussionTopic topic) {
+        if (topic == null) return true;
+        if (Boolean.TRUE.equals(topic.getLocked())) return true;
+        return isLockedAfterClose(topic);
     }
 
     public void clearMembershipsFromCacheForArea(Area area) {

@@ -14,11 +14,22 @@
     <artifactId>sakai-portal-util</artifactId>
     <packaging>jar</packaging>
 
-<!--    <properties>-->
-<!--        <deploy.target>shared</deploy.target>-->
-<!--    </properties>-->
+    <properties>
+        <deploy.target>shared</deploy.target>
+    </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-inline</artifactId>
+            <version>${sakai.mockito.version}</version>
+            <scope>test</scope>
+        </dependency>
          <dependency>
             <groupId>org.sakaiproject.edu-services.course-management</groupId>
             <artifactId>coursemanagement-api</artifactId>

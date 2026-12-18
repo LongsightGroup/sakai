@@ -29,6 +29,7 @@ import org.sakaiproject.user.api.AuthenticationManager;
 import org.sakaiproject.user.api.User;
 import org.sakaiproject.user.api.UserDirectoryService;
 import org.sakaiproject.user.api.UserNotDefinedException;
+import org.sakaiproject.webapi.security.PublicApi;
 
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -66,6 +67,7 @@ public class LoginController extends AbstractSakaiApiController {
     @Resource
     private AuthenticationManager authenticationManager;
 
+	@PublicApi("Login establishes a Sakai session.")
 	@GetMapping("/login")
     public String login(@RequestParam String username, @RequestParam String password, HttpServletRequest request, HttpServletResponse response) throws AuthenticationException {
 
@@ -91,7 +93,7 @@ public class LoginController extends AbstractSakaiApiController {
 
             usageSessionService.login(a.getUid(), username, ipAddress, "/api/login", UsageSessionService.EVENT_LOGIN_WS);
 
-            log.debug("/api/login username={} ip={} session={}", username, ipAddress, s.getId());
+            log.debug("/api/login username={} ip={}", username, ipAddress);
 
             // retrieve the configured cookie name, if any
             if (System.getProperty(RequestFilter.SAKAI_COOKIE_PROP) != null) {
@@ -124,7 +126,7 @@ public class LoginController extends AbstractSakaiApiController {
                 response.addCookie(c);
             }
 
-            log.debug("/api/login username={} ip={} session={}", username, ipAddress, s.getId());
+            log.debug("/api/login username={} ip={}", username, ipAddress);
             return s.getId();
         }
 	}
