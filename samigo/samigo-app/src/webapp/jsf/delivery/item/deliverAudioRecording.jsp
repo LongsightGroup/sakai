@@ -55,13 +55,13 @@ should be included in file importing DeliveryMessages
 
 <%-- delivery action triggered by sakai-recorder js --%>
 <h:commandButton id="audioButton" styleClass="audioUploadListenerBtn d-none" value="Upload" type="submit"
-rendered="#{delivery.actionString=='takeAssessment'
-         || delivery.actionString=='takeAssessmentViaUrl'}">
+rendered="#{!delivery.anonymousLogin and (delivery.actionString=='takeAssessment'
+         || delivery.actionString=='takeAssessmentViaUrl')}">
   <f:actionListener
    type="org.sakaiproject.tool.assessment.ui.listener.delivery.AudioUploadActionListener" />
 </h:commandButton>
 
-<h:outputText escape="false" value="
+<h:outputText rendered="#{!delivery.anonymousLogin}" escape="false" value="
 <input type=\"hidden\" name=\"mediaLocation_#{question.itemData.itemId}\"  value=\"jsf/upload_tmp/assessment#{delivery.assessmentId}/question#{question.itemData.itemId}/#{person.eid}/audio_#{delivery.assessmentGrading.assessmentGradingId}.au\"/>" />
 
 <h:outputText value="#{question.text} "  escape="false">
@@ -108,7 +108,9 @@ rendered="#{delivery.actionString=='takeAssessment'
 <f:verbatim></div></f:verbatim>
 
 <f:verbatim><div id="</f:verbatim><h:outputText value="attempts#{question.itemData.itemId}" /><f:verbatim>"></f:verbatim>
-<h:panelGroup rendered="#{question.attemptsRemaining == null || question.attemptsRemaining > 0}">
+<h:outputText rendered="#{delivery.anonymousLogin and delivery.actionString!='reviewAssessment'}"
+              value="#{deliveryMessages.audio_anonymous_unavailable}" />
+<h:panelGroup rendered="#{!delivery.anonymousLogin and (question.attemptsRemaining == null || question.attemptsRemaining > 0)}">
   <h:outputLink id="openRecord" title="#{assessmentSettingsMessages.record_your_answer}" value="#" rendered="#{delivery.actionString!='reviewAssessment'}">
     <h:outputText value="#{assessmentSettingsMessages.record_your_answer}"/>
   </h:outputLink>
@@ -121,7 +123,7 @@ rendered="#{delivery.actionString=='takeAssessment'
 </h:panelGroup>
 <f:verbatim></div></f:verbatim>
 
-<h:panelGroup rendered="#{question.attemptsRemaining != null && question.attemptsRemaining < 1}">
+<h:panelGroup rendered="#{!delivery.anonymousLogin and question.attemptsRemaining != null && question.attemptsRemaining < 1}">
   <h:outputText value=" #{assessmentSettingsMessages.record_no_more_attempts}"/>
 </h:panelGroup>
 

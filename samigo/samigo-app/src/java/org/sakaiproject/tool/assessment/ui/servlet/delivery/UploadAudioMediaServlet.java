@@ -39,7 +39,7 @@ import java.util.List;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
-import javax.servlet.ServletContext;
+import javax.servlet.http.HttpSession;
 import javax.servlet.ServletException;
 import javax.servlet.ServletInputStream;
 
@@ -47,7 +47,9 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.sakaiproject.component.cover.ComponentManager;
 import org.sakaiproject.component.api.ServerConfigurationService;
+import org.sakaiproject.tool.api.Session;
 import org.sakaiproject.tool.api.SessionManager;
+import org.sakaiproject.tool.assessment.ui.bean.delivery.DeliveryBean;
 import org.sakaiproject.tool.assessment.data.dao.grading.AssessmentGradingData;
 import org.sakaiproject.tool.assessment.data.dao.grading.ItemGradingData;
 import org.sakaiproject.tool.assessment.data.dao.grading.MediaData;
@@ -86,29 +88,27 @@ public class UploadAudioMediaServlet extends HttpServlet
   public void doPost(HttpServletRequest req, HttpServletResponse res)
       throws ServletException, IOException
   {
-    boolean mediaIsValid = true;
-    ServletContext context = super.getServletContext();
-    ServerConfigurationService serverConfigurationService = ComponentManager.get(ServerConfigurationService.class);
-    SessionManager sessionManager = ComponentManager.get(SessionManager.class);
+    Session session = ComponentManager.get(SessionManager.class).getCurrentSession();
+    HttpSession toolSession = req.getSession(false);
+    Object delivery = toolSession == null ? null : toolSession.getAttribute("delivery");
+    if (session == null || session.getUserId() == null || session.getUserId().isBlank()
+        || !(delivery instanceof DeliveryBean) || ((DeliveryBean) delivery).isAnonymousLogin()) {
+      res.sendError(HttpServletResponse.SC_FORBIDDEN);
+      return;
+    }
+
     String mediaParameter = req.getParameter("media");
-    String agentId  = req.getParameter("agent");
-
-    // A media parameter has this format jsf/upload_tmp/assessmentXX/questionYY/USEREID/audio_ZZ_WW, the 4th part is the userEid.
-    String mediaUser = null;
-    String[] mediaParts = mediaParameter.split("/");
-    if (mediaParts.length == 6) {
-        mediaUser = mediaParts[4];
-    } else {
-        res.sendError(HttpServletResponse.SC_FORBIDDEN, "You do not have permissions on the requested folder.");
+    String agentId = req.getParameter("agent");
+    // The fifth segment of the recording path is the user's EID.
+    String[] mediaParts = mediaParameter == null ? new String[0] : mediaParameter.split("/");
+    if (mediaParts.length != 6 || !session.getUserId().equals(agentId)
+        || !mediaParts[4].equals(session.getUserEid())) {
+      res.sendError(HttpServletResponse.SC_FORBIDDEN);
+      return;
     }
 
-    // Check that there is a session, check the session user and agent matches, check the session userEid and media folder matches.
-    if (sessionManager.getCurrentSessionUserId() == null || 
-        !sessionManager.getCurrentSessionUserId().equals(agentId) ||
-        !sessionManager.getCurrentSession().getUserEid().equals(mediaUser) ) {
-        res.sendError(HttpServletResponse.SC_FORBIDDEN, "The assessment agent and the session user does not match.");
-    }
-
+    boolean mediaIsValid = true;
+    ServerConfigurationService serverConfigurationService = ComponentManager.get(ServerConfigurationService.class);
     String repositoryPath = serverConfigurationService.getString("samigo.answerUploadRepositoryPath", "${sakai.home}/samigo/answerUploadRepositoryPath/");
 
     log.debug("req content length ="+req.getContentLength());
